@@ -314,45 +314,35 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         let left = r.left() + if app.integrated_titlebar { crate::titlebar::TRAFFIC_LIGHTS } else { 0.0 };
         // Keep the current header controls and product name when merging the new mark.
         let compact_actions = r.right() - left < 640.0;
-      // Sélecteur du niveau pédagogique
- let level_id = egui::Id::new("pedagogical_level");
+        // Teaching level: the same session state drives the ribbon and sketch workflow.
+        use crate::workspace::PedagogicalLevel;
+        let levels = [
+            (PedagogicalLevel::Beginner, "Débutant"),
+            (PedagogicalLevel::Intermediate, "Intermédiaire"),
+            (PedagogicalLevel::Advanced, "Avancé"),
+            (PedagogicalLevel::Expert, "Expert"),
+        ];
+        let mut level = app.ui.pedagogical_level;
+        let label = levels.iter().find(|(value, _)| *value == level).map_or("Expert", |(_, label)| *label);
+        let selector_width = if compact_actions { 105.0 } else { 145.0 };
+        let selector_rect = Rect::from_min_size(pos2(left + 5.0, r.center().y - 14.0), vec2(selector_width, 28.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(selector_rect), |ui| {
+            ui.set_width(selector_width);
+            egui::ComboBox::from_id_salt("pedagogical_level_selector")
+                .selected_text(label)
+                .width(selector_width - 25.0)
+                .show_ui(ui, |ui| {
+                    for (value, name) in levels {
+                        ui.selectable_value(&mut level, value, name);
+                    }
+                });
+        });
+        if level != app.ui.pedagogical_level {
+            app.ui.pedagogical_level = level;
+            crate::workspace::sync_context(app);
+        }
 
- let mut level = ui.ctx().data(|d| {
-     d.get_temp::<usize>(level_id).unwrap_or(3)
- });
-
- let levels = [
-     "Débutant",
-     "Intermédiaire",
-     "Avancé",
-     "Expert",
- ];
-
- let selector_width = if compact_actions { 105.0 } else { 145.0 };
-
- let selector_rect = Rect::from_min_size(
-     pos2(left + 5.0, r.center().y - 14.0),
-     vec2(selector_width, 28.0),
- );
-
- ui.scope_builder(egui::UiBuilder::new().max_rect(selector_rect), |ui| {
-     ui.set_width(selector_width);
-
-     egui::ComboBox::from_id_salt("pedagogical_level_selector")
-         .selected_text(levels[level])
-         .width(selector_width - 25.0)
-         .show_ui(ui, |ui| {
-             for (index, name) in levels.iter().enumerate() {
-                 ui.selectable_value(&mut level, index, *name);
-             }
-         });
- });
-
- ui.ctx().data_mut(|d| {
-     d.insert_temp(level_id, level);
- });
-
- let mut x = left + selector_width + 24.0;
+        let mut x = left + selector_width + 24.0;
         let home = Rect::from_center_size(pos2(x - 4.0, r.center().y), vec2(32.0, 32.0));
         let idle = !app.file_load.busy();
         let home_response = ui.interact(home, ui.id().with("appbar_home"), if idle { Sense::click() } else { Sense::hover() });
@@ -1098,7 +1088,7 @@ fn ribbon_tabs(app: &mut SolveApp, ui: &mut egui::Ui, row: Rect) {
     // A plus after the last tab opens the toolbar's menu, so tabs can be shown or hidden without
     // knowing about the right-click; it stays when every tab is hidden. The Render workspace's
     // one tab can't be hidden.
-    let add = !crate::render_workspace::active(app);
+    let add = !crate::render_workspace::active(app) && !crate::workspace::beginner(app);
     let add_size = TAB_ROW_HEIGHT - 2.0 * RIBBON_TAB_INSET;
     let tabs_width: f32 = widths.iter().sum::<f32>()
         + tabs.len().saturating_sub(1) as f32 * 2.0
@@ -1188,7 +1178,7 @@ fn ribbon_tabs(app: &mut SolveApp, ui: &mut egui::Ui, row: Rect) {
                     if response.clicked() {
                         app.ui.tab = tab.to_string();
                     }
-                    if response.secondary_clicked() {
+                    if response.secondary_clicked() && !crate::workspace::beginner(app) {
                         crate::context_menu::open_for(
                             app,
                             response.interact_pointer_pos().unwrap_or(tr.left_bottom()),
@@ -1382,11 +1372,22 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         // Every panel with all its buttons (the user's pins have no cap); a toolbar too narrow
         // for them narrows the buttons, then trims panels into their drop-down and the » menu.
         let editing_in_place = app.edit_in_place.active.is_some();
+        let beginner = crate::workspace::beginner(app);
         let lists: Vec<_> = crate::toolbar_custom::panel_lists(&tab)
             .into_iter()
             .filter(|(panel, _, _)| editing_in_place || !(tab == "MODEL" && *panel == "FINISH EDITING"))
-            .map(|(panel, cmds, promote)| {
-                let mut shown = crate::toolbar_custom::buttons(app, &tab, panel, &cmds, promote);
+            .filter_map(|(panel, mut cmds, promote)| {
+                // Filter the full menu as well as the promoted icons, and ignore custom pins
+                // in the introductory level without changing the saved Expert ribbon.
+                let mut shown = if beginner {
+                    cmds.retain(|c| crate::workspace::beginner_command(c.id));
+                    if cmds.is_empty() {
+                        return None;
+                    }
+                    cmds.clone()
+                } else {
+                    crate::toolbar_custom::buttons(app, &tab, panel, &cmds, promote)
+                };
                 // Gallery cells are painted together after the large buttons, in reading order.
                 if tab == "SKETCH" && panel == "CONSTRAIN" {
                     shown.sort_by_key(|c| {
@@ -1397,7 +1398,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                         }
                     });
                 }
-                (panel, cmds, shown)
+                Some((panel, cmds, shown))
             })
             .collect();
         let sizes: Vec<PanelSize> = lists
@@ -1405,10 +1406,10 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             .map(|(panel, _, shown)| {
                 let mut widths: Vec<_> = shown
                     .iter()
-                    .filter(|c| !app.toolbar_custom.in_gallery(&tab, panel, c.id))
+                    .filter(|c| beginner || !app.toolbar_custom.in_gallery(&tab, panel, c.id))
                     .map(|c| {
                         let family = crate::sketch_families::family(c.id)
-                            .filter(|f| tab == "SKETCH" && *panel == "CREATE" && f.commands.first().copied() == Some(c.id));
+                            .filter(|f| !beginner && tab == "SKETCH" && *panel == "CREATE" && f.commands.first().copied() == Some(c.id));
                         let label = family.map_or_else(|| crate::workspace::ribbon_button_label(c), |f| f.label);
                         if labels {
                             ButtonSize { width: ribbon_button_width(&painter, app.tr_label(label)), min_width: BUTTON_MIN_WIDTH }
@@ -1418,7 +1419,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                         }
                     })
                     .collect();
-                if shown.iter().any(|c| app.toolbar_custom.in_gallery(&tab, panel, c.id)) {
+                if !beginner && shown.iter().any(|c| app.toolbar_custom.in_gallery(&tab, panel, c.id)) {
                     widths.push(ButtonSize { width: gallery_width, min_width: gallery_width });
                 }
                 PanelSize { buttons: widths }
@@ -1465,14 +1466,14 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 painter.line_segment([pos2(px, top), pos2(px, r.bottom() - 1.0)], t.tertiary_border(t.border));
             }
             let button_widths = &plan.widths;
-            let sketch_create = tab == "SKETCH" && *panel == "CREATE";
+            let sketch_create = !beginner && tab == "SKETCH" && *panel == "CREATE";
             let enabled_panel = !cmds.is_empty() || *panel == "SELECT";
             // Per tab: panels of the same name on other tabs (MODIFY, CREATE…) list other commands,
             // and the drop-down's area remembers its size by this id (#874).
             let popup_id = ui.id().with(("panel_menu", &tab, panel));
             // Dropped on the panel's free space (all of a collapsed panel): the button goes to
             // its end.
-            let gallery: Vec<_> = shown.iter().copied().filter(|c| app.toolbar_custom.in_gallery(&tab, panel, c.id)).collect();
+            let gallery: Vec<_> = shown.iter().copied().filter(|c| !beginner && app.toolbar_custom.in_gallery(&tab, panel, c.id)).collect();
             let large: Vec<_> = shown.iter().copied().filter(|c| !gallery.iter().any(|g| g.id == c.id)).collect();
             let drawn = if collapsed { 0 } else { plan.shown.min(button_widths.len()) };
             // Buttons narrower than the panel's minimum width (a one-button panel) are centred.
@@ -1532,7 +1533,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 if selected.id != c.id {
                     crate::scenario::publish_handle(&format!("button:{}", selected.id), br.center());
                 }
-                if resp.drag_started() {
+                if !beginner && resp.drag_started() {
                     resp.dnd_set_drag_payload(ToolbarDrag { id: c.id, from_menu: false });
                 }
                 if let Some(d) = resp.dnd_hover_payload::<ToolbarDrag>()
@@ -1545,7 +1546,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 {
                     drop = Some((d.id, *panel, Some(c.id)));
                 }
-                if resp.secondary_clicked() {
+                if !beginner && resp.secondary_clicked() {
                     menu = Some((resp.interact_pointer_pos().unwrap_or(br.left_bottom()), c.id));
                 }
                 let accent = crate::theme::TabAccent::for_tab(&t, &tab);
@@ -1890,6 +1891,11 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             });
         }
 
+        // Teaching mode is a view of the ribbon, not a way to rewrite the Expert pins.
+        if beginner {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            return;
+        }
         // Dragging a command: its icon follows the pointer; a toolbar button dragged off the
         // toolbar (or into the open drop-down) shows it will be removed.
         let pointer = ui.input(|i| i.pointer.latest_pos());

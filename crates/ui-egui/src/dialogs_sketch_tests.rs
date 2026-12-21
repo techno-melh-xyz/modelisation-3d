@@ -141,6 +141,40 @@ fn create_sketch_uses_card_and_still_starts_immediately_on_plane_pick() {
 }
 
 #[test]
+fn beginner_ribbon_and_xy_sketch_use_only_the_introductory_tools() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.ui.pedagogical_level = crate::workspace::PedagogicalLevel::Beginner;
+    h.call("ui.resize", json!({"width":1600,"height":900}));
+    h.call("ui.view", json!({"view":"iso"}));
+    h.frames(3);
+    assert_eq!(crate::workspace::visible_tabs(&h.app), ["MODEL"]);
+    for id in ["sketch.create", "solid.extrude", "solid.revolve"] {
+        assert!(scenario::handle_at(&format!("button:{id}")).is_some(), "{id}");
+    }
+    for id in ["solid.hole", "solid.fillet", "solid.shell"] {
+        assert!(scenario::handle_at(&format!("button:{id}")).is_none(), "{id}");
+    }
+    h.step(&json!({"click":{"handle":"button:sketch.create"}})).unwrap();
+    assert!(h.app.dialog.is_none());
+    assert!(h.app.session.active_sketch.is_some());
+    assert!(h.app.settled_cam().back().z > 0.999);
+    h.frames(3);
+    assert_eq!(crate::workspace::visible_tabs(&h.app), ["SKETCH"]);
+    for id in ["sketch.line", "sketch.rectangle.two_point", "sketch.circle.center", "sketch.dimension", "sketch.finish"] {
+        assert!(scenario::handle_at(&format!("button:{id}")).is_some(), "{id}");
+    }
+    assert!(scenario::handle_at("button:sketch.trim").is_none());
+    h.app.cancel_sketch();
+    h.frames(3);
+    h.app.ui.pedagogical_level = crate::workspace::PedagogicalLevel::Expert;
+    h.frames(3);
+    assert!(crate::workspace::visible_tabs(&h.app).contains(&"SURFACE"));
+    h.app.start("sketch.create");
+    assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::Sketch)));
+}
+
+#[test]
 fn intersect_dialog_filters_faces_or_whole_bodies_and_controls_projection_link() {
     let mut h = Harness::new();
     h.app.run("solid.box", json!({"length":40,"width":30,"height":20,"body_name":"Post"})).unwrap();

@@ -642,10 +642,45 @@ pub fn set_tab_shown(app: &mut crate::SolveApp, tab: &str, shown: bool) {
     }
 }
 
+/// The four teaching levels already exposed by the application bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PedagogicalLevel {
+    Beginner,
+    Intermediate,
+    Advanced,
+    #[default]
+    Expert,
+}
+
+pub(crate) fn beginner(app: &crate::SolveApp) -> bool {
+    app.ui.pedagogical_level == PedagogicalLevel::Beginner
+}
+
+/// The visible commands in the introductory level. The sketch exit and linked-design exit
+/// remain available so a learner can always finish or cancel an editing session.
+pub(crate) fn beginner_command(id: &str) -> bool {
+    [
+        "sketch.create",
+        "solid.extrude",
+        "solid.revolve",
+        "sketch.line",
+        "sketch.rectangle.two_point",
+        "sketch.circle.center",
+        "sketch.dimension",
+        "sketch.finish",
+        "sketch.cancel",
+        "component.finish_edit",
+    ]
+    .contains(&id)
+}
+
 /// Every design tab stays hidden until the person chooses to show it again.
 pub fn visible_tabs(app: &crate::SolveApp) -> Vec<&'static str> {
     if crate::render_workspace::active(app) {
         return Vec::new();
+    }
+    if beginner(app) {
+        return if app.session.active_sketch.is_some() { vec!["SKETCH"] } else { vec!["MODEL"] };
     }
     let mut tabs: Vec<_> = TABS.iter().copied().filter(|tab| tab_turned_on(app, tab)).collect();
     if app.preferences.sketch_tab_always {

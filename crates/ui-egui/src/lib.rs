@@ -323,6 +323,9 @@ pub struct UiState {
     pub layout: shell::LayoutMode,
     /// Ribbon tab; SHEET METAL and the contextual SKETCH join the seven design tabs.
     pub tab: String,
+    /// Teaching level selected in the application bar; independent of the current design.
+    #[serde(skip)]
+    pub(crate) pedagogical_level: workspace::PedagogicalLevel,
     /// The toolbar tab a sketch was started from; finishing the sketch goes back to it (#3250).
     /// Not saved: it only lives while a sketch is open.
     #[serde(skip)]
@@ -365,6 +368,7 @@ impl Default for UiState {
         UiState {
             layout: Default::default(),
             tab: "MODEL".into(),
+            pedagogical_level: Default::default(),
             ribbon_context: None,
             sketch_return_tab: None,
             show_browser: true,
@@ -1470,6 +1474,9 @@ impl SolveApp {
             self.start("sketch.create");
             if let Some(d) = self.dialog.as_mut().filter(|d| matches!(d.kind, dialogs::Kind::Sketch)) {
                 d.then_start = Some(then);
+            } else if self.session.active_sketch.is_some() {
+                // The teaching level may have opened XY immediately, with no plane dialog.
+                self.start(then);
             }
             // The ribbon stays on SKETCH while the plane is picked, not on Create Sketch's MODEL.
             self.ui.tab = "SKETCH".into();
@@ -1756,6 +1763,16 @@ impl SolveApp {
             && id != "sketch.create"
         {
             self.last_command = Some((spec.id.to_string(), spec.label.to_string()));
+        }
+        // The introductory level starts a new sketch on XY with the normal sketch camera.
+        // Programmatic sketch.create and the higher teaching levels still accept any plane.
+        if id == "sketch.create" && workspace::beginner(self) {
+            let before = self.settled_cam();
+            if self.run(id, json!({"plane": "XY"})).is_ok() {
+                self.dialog = None;
+                self.look_at_opened_sketch(before);
+            }
+            return;
         }
         if id == "sketch.project"
             && self.preferences.project_options_dialog
