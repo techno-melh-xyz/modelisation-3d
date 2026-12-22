@@ -75,11 +75,14 @@ pub fn dof_text(dof: usize, ok: bool, has_geometry: bool) -> String {
 /// 2 centerline, 3 infinite); a new sketch starts normal.
 pub fn mode(app: &SolveApp) -> u8 {
     let (m, sk) = MODE.with(Cell::get);
-    if sk.is_some() && sk == app.session.active_sketch { m } else { 0 }
+    if sk.is_some() && sk == app.session.active_sketch && usize::from(m) < line_type_count(app.teaching.level) { m } else { 0 }
 }
 
 /// Switch the drawing line type (with a status hint).
 pub fn set_mode(app: &mut SolveApp, m: u8) {
+    if usize::from(m) >= line_type_count(app.teaching.level) {
+        return;
+    }
     MODE.with(|c| c.set((m, app.session.active_sketch)));
     let hint = match m {
         1 => "Construction mode: new curves are construction geometry (X or the palette's Normal to leave)",
@@ -179,6 +182,9 @@ fn selected_linetypes(app: &SolveApp) -> [bool; 4] {
 /// Set the line type of the selected curves: 0 normal, 1 construction, 2 centerline, 3 infinite
 /// (the last two for lines).
 pub fn set_linetype(app: &mut SolveApp, kind: u8) {
+    if usize::from(kind) >= line_type_count(app.teaching.level) {
+        return;
+    }
     let curves = selected_curves(app);
     if curves.is_empty() {
         app.set_status("Select sketch curves first", false);
@@ -224,11 +230,23 @@ pub fn set_linetype(app: &mut SolveApp, kind: u8) {
 /// The palette's content width in `vp`; it gives way to the viewport on narrow views.
 /// The line types, in the order of the mode and of the selection flags: key, icon master and name.
 const LINE_TYPES: [(&str, &str, &str); 4] = [
-    ("normal", "normal", "Normal"),
-    ("construction", "construction", "Construction"),
-    ("centerline", "centerline", "Centerline"),
-    ("infinite", "infinite", "Infinite"),
+    ("normal", "normal", "ui.normal"),
+    ("construction", "construction", "ui.construction"),
+    ("centerline", "centerline", "ui.centerline"),
+    ("infinite", "infinite", "ui.infinite"),
 ];
+
+fn line_type_count(level: crate::workspace::PedagogicalLevel) -> usize {
+    use crate::workspace::PedagogicalLevel::*;
+    match level {
+        Beginner | Intermediate => 3,
+        Advanced | Expert => 4,
+    }
+}
+
+fn slice_available(level: crate::workspace::PedagogicalLevel) -> bool {
+    level != crate::workspace::PedagogicalLevel::Beginner
+}
 
 fn width(vp: egui::Rect) -> f32 {
     let t = Tokens::get();
@@ -361,6 +379,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let mut tie = false;
     let mut start = None;
     let feature = active_feature(app);
+    let type_count = line_type_count(app.teaching.level);
+    let show_slice = slice_available(app.teaching.level);
     let has_curves = !selected_curves(app).is_empty();
     let selected_types = if has_curves { selected_linetypes(app) } else { std::array::from_fn(|i| mode(app) == i as u8) };
     let panel = crate::ui_kit::Panel::new(
@@ -441,8 +461,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                         };
                         crate::ui_kit::IconSegment { key, icon, tip }
                     });
-                    let mut selected = selected_types.iter().position(|on| *on).unwrap_or(usize::MAX);
-                    if crate::ui_kit::segmented_icons(ui, &mut selected, &segments, &selected_types) {
+                    let mut selected = selected_types.iter().take(type_count).position(|on| *on).unwrap_or(usize::MAX);
+                    if crate::ui_kit::segmented_icons(ui, &mut selected, &segments[..type_count], &selected_types[..type_count]) {
                         linetype = u8::try_from(selected).ok();
                     }
                 });
@@ -466,7 +486,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 );
                 crate::ui_kit::section(ui, "more", "ui.palette_more", false, |ui| {
                     for (key, label) in TOGGLES {
-                        if !["show_constraints", "show_dimensions", "show_points", "snap"].contains(&key)
+                        if (key != "slice" || show_slice)
+                            && !["show_constraints", "show_dimensions", "show_points", "snap"].contains(&key)
                             && crate::ui_kit::checkbox_row(ui, key, label, shown(key))
                         {
                             set = Some((key.to_string(), !shown(key)));
@@ -480,15 +501,17 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 crate::scenario::publish_rect("sketch_palette:finish", button.rect);
                 crate::scenario::publish_handle("sketch_palette:finish", button.rect.center());
                 finish = button.clicked();
-                let (at, slice) = crate::ui_kit::button_pair(
-                    ui,
-                    "sketch_palette",
-                    [false, opts.slice],
-                    [
-                        crate::ui_kit::PairButton { key: "look_at", label: "ui.look_at", icon: Some("lookat") },
-                        crate::ui_kit::PairButton { key: "slice", label: "Slice", icon: None },
-                    ],
-                );
+                let normal = crate::ui_kit::PairButton { key: "look_at", label: "ui.look_at", icon: Some("lookat") };
+                let (at, slice) = if show_slice {
+                    crate::ui_kit::button_pair(
+                        ui,
+                        "sketch_palette",
+                        [false, opts.slice],
+                        [normal, crate::ui_kit::PairButton { key: "slice", label: "Slice", icon: None }],
+                    )
+                } else {
+                    crate::ui_kit::button_pair(ui, "sketch_palette", [false], [normal])
+                };
                 look = at;
                 if slice {
                     set = Some(("slice".into(), !opts.slice));
@@ -536,6 +559,22 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn teaching_levels_limit_sketch_line_modes_and_slice() {
+        use crate::workspace::PedagogicalLevel::*;
+        for (level, count, slice) in [(Beginner, 3, false), (Intermediate, 3, true), (Advanced, 4, true), (Expert, 4, true)] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.teaching.level = level;
+            h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+            h.settle();
+            assert_eq!(line_type_count(level), count);
+            assert_eq!(slice_available(level), slice);
+            set_mode(&mut h.app, 3);
+            assert_eq!(mode(&h.app) == 3, count == 4);
+            set_mode(&mut h.app, 0);
+        }
+    }
 
     #[test]
     fn card_uses_design_dimensions_and_all_options_still_run_commands() {
