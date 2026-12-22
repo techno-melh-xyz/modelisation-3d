@@ -3,7 +3,13 @@ use crate::workspace::{PedagogicalLevel, SECTIONS, SPECIALTY_TABS, TABS};
 use serde::Deserialize;
 
 const BUILTIN: &str = include_str!("solidcraft_defaults.json");
-pub(crate) const ADMIN: &str = "https://enseignement.techno-melh.xyz/local/appaccess/solidcraft_manage.php";
+/// Only the dedicated preview workflow sets this build-time option.
+pub const TEST_BUILD: bool = option_env!("SOLIDCRAFT_TEST_BUILD").is_some();
+pub(crate) const ADMIN: &str = if TEST_BUILD {
+    "https://enseignement.techno-melh.xyz/local/appaccess/solidcraft_test_manage.php"
+} else {
+    "https://enseignement.techno-melh.xyz/local/appaccess/solidcraft_manage.php"
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

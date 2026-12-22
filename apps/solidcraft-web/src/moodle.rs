@@ -4,8 +4,14 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
-const PROFILES: &str = "https://enseignement.techno-melh.xyz/local/appaccess/solidcraft_profiles.php";
-const ORIGIN: &str = "https://modelisation-3d.techno-melh.fr";
+use solidcraft_ui_egui::pedagogy::TEST_BUILD;
+
+const PROFILES: &str = if TEST_BUILD {
+    "https://enseignement.techno-melh.xyz/local/appaccess/solidcraft_test_profiles.php"
+} else {
+    "https://enseignement.techno-melh.xyz/local/appaccess/solidcraft_profiles.php"
+};
+const ORIGIN: &str = if TEST_BUILD { "https://techno-melh-xyz.github.io" } else { "https://modelisation-3d.techno-melh.fr" };
 const TIMEOUT: f64 = 12.0;
 
 #[derive(Default)]
@@ -49,8 +55,12 @@ impl Reader {
         }
         self.started = true;
         // Don't contact the school from another installation or from automated offline tests.
-        let origin = web_sys::window().and_then(|w| w.location().origin().ok());
-        if origin.as_deref() != Some(ORIGIN) {
+        let allowed = web_sys::window().is_some_and(|window| {
+            let location = window.location();
+            location.origin().ok().as_deref() == Some(ORIGIN)
+                && (!TEST_BUILD || location.pathname().is_ok_and(|path| path.starts_with("/modelisation-3d-test/app/")))
+        });
+        if !allowed {
             if refresh {
                 app.teaching.receive(None);
             }
