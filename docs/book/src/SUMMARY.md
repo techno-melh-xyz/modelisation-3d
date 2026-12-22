@@ -19,3 +19,4 @@
 
 # Autre
 - [Commandes pour la mise à jour du mdbook](commandes-mdbook.md)
+- [Site de test](site-test.md)
