@@ -1052,8 +1052,7 @@ preference_settings! {
     /// reloaded when it changes (#7573). Empty (the default): no file is followed.
     theme_follow: String = String::new(), PAGE_INTERFACE;
     /// Interface language (a registered locale ID).
-    ///language: String = "en".into(), 0;
-    language: String = "fr".into(), 0;
+    language: String = if cfg!(test) { "en".into() } else { "fr".into() }, 0;
     /// Shared workspace composition; system windows and popups retain their purpose.
     layout: crate::shell::LayoutMode = Default::default(), PAGE_INTERFACE;
     /// Ordered view controls and their appearance.
@@ -3189,6 +3188,10 @@ fn theme_file(app: &SolveApp, id: &str, system_dark: bool) -> serde_json::Value 
 /// calibration that can't be used as it is (a hand edit) is dropped, so the device is read as it
 /// reports rather than spinning the view.
 pub fn migrate(mut p: Prefs) -> Prefs {
+    // The MELH web edition is French-only, including previously saved preferences.
+    if cfg!(target_arch = "wasm32") {
+        p.language = "fr".into();
+    }
     // Every saved file carries the old default limit; it reads as no limit.
     if p.agent_chat_turn_limit == crate::agent_chat::gate::OLD_DEFAULT_TURN_LIMIT {
         p.agent_chat_turn_limit = 0;

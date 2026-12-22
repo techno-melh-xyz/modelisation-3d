@@ -645,10 +645,11 @@ pub fn set_tab_shown(app: &mut crate::SolveApp, tab: &str, shown: bool) {
 /// The four teaching levels already exposed by the application bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PedagogicalLevel {
+    #[cfg_attr(target_arch = "wasm32", default)]
     Beginner,
     Intermediate,
     Advanced,
-    #[default]
+    #[cfg_attr(not(target_arch = "wasm32"), default)]
     Expert,
 }
 
