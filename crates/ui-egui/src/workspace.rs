@@ -642,10 +642,30 @@ pub fn set_tab_shown(app: &mut crate::SolveApp, tab: &str, shown: bool) {
     }
 }
 
+/// The four teaching levels already exposed by the application bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PedagogicalLevel {
+    Beginner,
+    Intermediate,
+    Advanced,
+    #[default]
+    Expert,
+}
+
 /// Every design tab stays hidden until the person chooses to show it again.
 pub fn visible_tabs(app: &crate::SolveApp) -> Vec<&'static str> {
     if crate::render_workspace::active(app) {
         return Vec::new();
+    }
+    let profile = app.teaching.profile();
+    if !profile.full {
+        if app.session.active_sketch.is_some() {
+            return vec!["SKETCH"];
+        }
+        let mut tabs = vec!["MODEL"];
+        let extras = TABS.iter().copied().chain(SPECIALTY_TABS.iter().map(|s| s.tab));
+        tabs.extend(extras.filter(|tab| profile.tabs.iter().any(|t| t == *tab)));
+        return tabs;
     }
     let mut tabs: Vec<_> = TABS.iter().copied().filter(|tab| tab_turned_on(app, tab)).collect();
     if app.preferences.sketch_tab_always {

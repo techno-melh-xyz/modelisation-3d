@@ -1,0 +1,146 @@
+{
+  "revision": 0,
+  "levels": [
+    {
+      "full": false,
+      "xy": true,
+      "model": [
+        "solid.extrude",
+        "solid.revolve"
+      ],
+      "sketch": [
+        "sketch.line",
+        "sketch.rectangle.two_point",
+        "sketch.circle.center",
+        "sketch.dimension"
+      ],
+      "tabs": []
+    },
+    {
+      "full": false,
+      "xy": false,
+      "model": [
+        "sketch.edit",
+        "solid.extrude",
+        "solid.revolve",
+        "solid.hole",
+        "solid.fillet",
+        "solid.chamfer"
+      ],
+      "sketch": [
+        "sketch.line",
+        "sketch.rectangle.two_point",
+        "sketch.circle.center",
+        "sketch.dimension",
+        "sketch.arc.three_point",
+        "sketch.trim",
+        "sketch.offset",
+        "sketch.fillet"
+      ],
+      "tabs": [
+        "INSPECT"
+      ]
+    },
+    {
+      "full": false,
+      "xy": false,
+      "model": [
+        "sketch.edit",
+        "solid.extrude",
+        "solid.revolve",
+        "solid.hole",
+        "solid.fillet",
+        "solid.chamfer",
+        "solid.shell",
+        "solid.press_pull",
+        "solid.move",
+        "solid.mirror",
+        "solid.pattern.rectangular",
+        "solid.pattern.circular",
+        "solid.align",
+        "construct.plane.offset"
+      ],
+      "sketch": [
+        "sketch.line",
+        "sketch.rectangle.two_point",
+        "sketch.circle.center",
+        "sketch.dimension",
+        "sketch.arc.three_point",
+        "sketch.trim",
+        "sketch.offset",
+        "sketch.fillet",
+        "sketch.mirror",
+        "sketch.construction",
+        "sketch.constraint.horizontal_vertical",
+        "sketch.constraint.coincident",
+        "sketch.constraint.tangent",
+        "sketch.constraint.equal",
+        "sketch.constraint.parallel",
+        "sketch.constraint.perpendicular",
+        "sketch.project",
+        "sketch.pattern.circular",
+        "sketch.pattern.rectangular",
+        "sketch.transform"
+      ],
+      "tabs": [
+        "INSPECT",
+        "VIEW",
+        "SHEET METAL"
+      ]
+    },
+    {
+      "full": true,
+      "xy": false,
+      "model": [
+        "sketch.edit",
+        "solid.extrude",
+        "solid.revolve",
+        "solid.hole",
+        "solid.fillet",
+        "solid.chamfer",
+        "solid.shell",
+        "solid.press_pull",
+        "solid.move",
+        "solid.mirror",
+        "solid.pattern.rectangular",
+        "solid.pattern.circular",
+        "solid.align",
+        "construct.plane.offset",
+        "parameters.change",
+        "config.table"
+      ],
+      "sketch": [
+        "sketch.line",
+        "sketch.rectangle.two_point",
+        "sketch.circle.center",
+        "sketch.dimension",
+        "sketch.arc.three_point",
+        "sketch.trim",
+        "sketch.offset",
+        "sketch.fillet",
+        "sketch.mirror",
+        "sketch.construction",
+        "sketch.constraint.horizontal_vertical",
+        "sketch.constraint.coincident",
+        "sketch.constraint.tangent",
+        "sketch.constraint.equal",
+        "sketch.constraint.parallel",
+        "sketch.constraint.perpendicular",
+        "sketch.project",
+        "sketch.pattern.circular",
+        "sketch.pattern.rectangular",
+        "sketch.transform"
+      ],
+      "tabs": [
+        "SURFACE",
+        "ASSEMBLE",
+        "INSERT",
+        "INSPECT",
+        "MANAGE",
+        "VIEW",
+        "SHEET METAL",
+        "WELDMENTS"
+      ]
+    }
+  ]
+}

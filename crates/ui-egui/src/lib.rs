@@ -194,6 +194,7 @@ pub mod op_auto;
 pub mod open_elsewhere;
 pub(crate) mod open_meshing;
 pub mod params_dialog;
+pub mod pedagogy;
 pub(crate) mod pick_index;
 pub(crate) mod place_gizmo;
 pub(crate) mod plugins;
@@ -457,6 +458,7 @@ pub struct SolveApp {
     pub embedded: bool,
     pub session: Session,
     pub ui: UiState,
+    pub teaching: pedagogy::Teaching,
     pub(crate) shell: shell::State,
     pub cam: Camera,
     /// A view change in progress (axis view, Home, Fit); any mouse navigation cancels it.
@@ -707,6 +709,7 @@ impl SolveApp {
             viewport_status_fixture: Default::default(),
             session,
             ui: UiState::default(),
+            teaching: Default::default(),
             shell: Default::default(),
             cam: Camera::default(),
             cam_anim: None,
@@ -1470,6 +1473,9 @@ impl SolveApp {
             self.start("sketch.create");
             if let Some(d) = self.dialog.as_mut().filter(|d| matches!(d.kind, dialogs::Kind::Sketch)) {
                 d.then_start = Some(then);
+            } else if self.session.active_sketch.is_some() {
+                // The teaching level may have opened XY immediately, with no plane dialog.
+                self.start(then);
             }
             // The ribbon stays on SKETCH while the plane is picked, not on Create Sketch's MODEL.
             self.ui.tab = "SKETCH".into();
@@ -1756,6 +1762,15 @@ impl SolveApp {
             && id != "sketch.create"
         {
             self.last_command = Some((spec.id.to_string(), spec.label.to_string()));
+        }
+        // Only interactive creation follows the profile. Programmatic commands keep their plane.
+        if id == "sketch.create" && self.teaching.profile().xy {
+            let before = self.settled_cam();
+            if self.run(id, json!({"plane": "XY"})).is_ok() {
+                self.dialog = None;
+                self.look_at_opened_sketch(before);
+            }
+            return;
         }
         if id == "sketch.project"
             && self.preferences.project_options_dialog

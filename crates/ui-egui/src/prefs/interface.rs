@@ -29,6 +29,20 @@ fn origin_plane_names(app: &mut SolveApp, ui: &mut egui::Ui) {
 
 pub(super) fn interface(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
     ui_kit::settings_heading(ui, app.tr("prefs.interface"), app.tr("prefs.interface_note"));
+    if cfg!(target_arch = "wasm32") {
+        ui_kit::settings_section(ui, "teaching", app.tr("teaching.title"), |ui| {
+            ui_kit::text(ui, app.tr("teaching.note"), ui_kit::Text::Hint("teaching_note"));
+            ui.horizontal_wrapped(|ui| {
+                if ui_kit::button(ui, app.tr("teaching.admin"), ui_kit::Button::Normal).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(crate::pedagogy::ADMIN));
+                }
+                if ui_kit::button(ui, app.tr("teaching.refresh"), ui_kit::Button::Normal).clicked() {
+                    app.teaching.refresh = true;
+                }
+            });
+            ui_kit::text(ui, app.tr(app.teaching.status()), ui_kit::Text::Hint("teaching_status"));
+        });
+    }
     ui_kit::settings_section(ui, "theme", app.tr("ui.theme"), |ui| {
         theme_row(app, ui);
         ui_kit::tab_accent_strip(ui);
