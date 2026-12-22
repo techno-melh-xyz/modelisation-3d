@@ -272,6 +272,37 @@ fn card_and_column_keep_body_eyes_menus_and_group_drops() {
     }
 }
 
+#[test]
+fn pedagogical_browser_hides_parameters_at_the_first_two_levels() {
+    use crate::workspace::PedagogicalLevel::*;
+    for (level, visible) in [(Beginner, false), (Intermediate, false), (Advanced, true), (Expert, true)] {
+        let mut h = Harness::new();
+        h.app.teaching.level = level;
+        h.app.tree.expanded.insert("docsettings".into());
+        h.settle();
+        let rows = drawn_rows();
+        assert_eq!(rows.iter().any(|(label, ..)| label.starts_with("Parameters (")), visible, "{level:?}");
+        assert!(rows.iter().any(|(label, ..)| label.starts_with("Units:")));
+    }
+}
+
+#[test]
+fn french_perspective_view_keeps_the_standard_isometric_camera() {
+    let mut h = Harness::new();
+    h.app.preferences.language = "fr".into();
+    h.app.tree.expanded.insert("namedviews".into());
+    h.settle();
+    assert_eq!(h.app.tr("ui.named_views"), "Vues");
+    assert_eq!(h.app.tr("ui.perspective_view"), "Vue en perspective");
+    assert!(drawn_rows().iter().any(|(label, ..)| label == "ui.perspective_view"));
+    crate::browser::restore_view(&mut h.app, "Home");
+    h.settle();
+    let (yaw, pitch) = solidcraft_engine::render::StandardView::Iso.angles();
+    assert!((h.app.cam.yaw - yaw).abs() < 1e-6);
+    assert!((h.app.cam.pitch - pitch).abs() < 1e-6);
+    assert!(h.app.cam.roll.abs() < 1e-6);
+}
+
 /// A second click on a Document Settings entry closes the window it opened, the way that
 /// window's own × does, and a third opens it again (#4150): the Units menu, Preferences (a change
 /// made there is put back), Parameters (a value typed but not applied is dropped) and Design

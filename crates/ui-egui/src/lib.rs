@@ -375,7 +375,7 @@ impl Default for UiState {
             perspective: false,
             auto_ortho_faces: false,
             palette_open: false,
-            dark: true,
+            dark: prefs::DEFAULT_DARK,
             pick_off: Vec::new(),
             pick_bodies: false,
             pick_components: false,
@@ -930,6 +930,7 @@ impl SolveApp {
     pub fn prefs(&self) -> String {
         json!({
             "dark": self.ui.dark,
+            "melh_light_default": cfg!(target_arch = "wasm32"),
             "grid": self.ui.show_grid,
             "navigation_bar": self.ui.show_navigation_bar,
             "perspective": self.ui.perspective,
@@ -1032,6 +1033,16 @@ impl SolveApp {
         // Saved before the theme was a preference: the Dark/Light flag says which.
         if v.get("preferences").and_then(|p| p.get("theme")).is_none() {
             self.preferences.theme = if self.ui.dark { "dark" } else { "light" }.into();
+        }
+        // On the first MELH web launch after the light-default update, migrate old dark defaults
+        // once. Afterwards a deliberate theme choice persists normally.
+        if cfg!(target_arch = "wasm32") {
+            if self.preferences.theme == "dark" && !flag("melh_light_default").unwrap_or(false) {
+                self.preferences.theme = "light".into();
+            }
+            if matches!(self.preferences.theme.as_str(), "light" | "dark") {
+                self.ui.dark = self.preferences.theme == "dark";
+            }
         }
         if let Some(g) = flag("ground_shadow") {
             self.ui.ground_shadow = g;
