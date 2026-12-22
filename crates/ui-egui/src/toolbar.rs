@@ -322,7 +322,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             (PedagogicalLevel::Advanced, "Avancé"),
             (PedagogicalLevel::Expert, "Expert"),
         ];
-        let mut level = app.ui.pedagogical_level;
+        let mut level = app.teaching.level;
         let label = levels.iter().find(|(value, _)| *value == level).map_or("Expert", |(_, label)| *label);
         let selector_width = if compact_actions { 105.0 } else { 145.0 };
         let selector_rect = Rect::from_min_size(pos2(left + 5.0, r.center().y - 14.0), vec2(selector_width, 28.0));
@@ -337,8 +337,8 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     }
                 });
         });
-        if level != app.ui.pedagogical_level {
-            app.ui.pedagogical_level = level;
+        if level != app.teaching.level {
+            app.teaching.level = level;
             crate::workspace::sync_context(app);
         }
 
@@ -1088,7 +1088,7 @@ fn ribbon_tabs(app: &mut SolveApp, ui: &mut egui::Ui, row: Rect) {
     // A plus after the last tab opens the toolbar's menu, so tabs can be shown or hidden without
     // knowing about the right-click; it stays when every tab is hidden. The Render workspace's
     // one tab can't be hidden.
-    let add = !crate::render_workspace::active(app) && !crate::workspace::beginner(app);
+    let add = !crate::render_workspace::active(app) && app.teaching.profile().full;
     let add_size = TAB_ROW_HEIGHT - 2.0 * RIBBON_TAB_INSET;
     let tabs_width: f32 = widths.iter().sum::<f32>()
         + tabs.len().saturating_sub(1) as f32 * 2.0
@@ -1178,7 +1178,7 @@ fn ribbon_tabs(app: &mut SolveApp, ui: &mut egui::Ui, row: Rect) {
                     if response.clicked() {
                         app.ui.tab = tab.to_string();
                     }
-                    if response.secondary_clicked() && !crate::workspace::beginner(app) {
+                    if response.secondary_clicked() && app.teaching.profile().full {
                         crate::context_menu::open_for(
                             app,
                             response.interact_pointer_pos().unwrap_or(tr.left_bottom()),
@@ -1276,7 +1276,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         let painter = ui.painter().clone();
         let bg = ui.interact(if floating { cards.ribbon } else { r }, ui.id().with("toolbar_bg"), Sense::click());
-        if bg.secondary_clicked() {
+        if bg.secondary_clicked() && app.teaching.profile().full {
             crate::context_menu::open_for(app, bg.interact_pointer_pos().unwrap_or(r.left_bottom()), crate::context_menu::Target::Toolbar);
         }
         let wresp = ui.interact(ws, ui.id().with("workspace_switcher"), Sense::click());
@@ -1372,15 +1372,16 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         // Every panel with all its buttons (the user's pins have no cap); a toolbar too narrow
         // for them narrows the buttons, then trims panels into their drop-down and the » menu.
         let editing_in_place = app.edit_in_place.active.is_some();
-        let beginner = crate::workspace::beginner(app);
+        let guided = !app.teaching.profile().full;
+        let filtered = guided && matches!(tab.as_str(), "MODEL" | "SKETCH");
         let lists: Vec<_> = crate::toolbar_custom::panel_lists(&tab)
             .into_iter()
             .filter(|(panel, _, _)| editing_in_place || !(tab == "MODEL" && *panel == "FINISH EDITING"))
             .filter_map(|(panel, mut cmds, promote)| {
                 // Filter the full menu as well as the promoted icons, and ignore custom pins
-                // in the introductory level without changing the saved Expert ribbon.
-                let mut shown = if beginner {
-                    cmds.retain(|c| crate::workspace::beginner_command(c.id));
+                // on guided tabs without changing the saved Expert ribbon.
+                let mut shown = if filtered {
+                    cmds.retain(|c| app.teaching.profile().allows(&tab, c.id));
                     if cmds.is_empty() {
                         return None;
                     }
@@ -1406,10 +1407,10 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             .map(|(panel, _, shown)| {
                 let mut widths: Vec<_> = shown
                     .iter()
-                    .filter(|c| beginner || !app.toolbar_custom.in_gallery(&tab, panel, c.id))
+                    .filter(|c| filtered || !app.toolbar_custom.in_gallery(&tab, panel, c.id))
                     .map(|c| {
                         let family = crate::sketch_families::family(c.id)
-                            .filter(|f| !beginner && tab == "SKETCH" && *panel == "CREATE" && f.commands.first().copied() == Some(c.id));
+                            .filter(|f| !filtered && tab == "SKETCH" && *panel == "CREATE" && f.commands.first().copied() == Some(c.id));
                         let label = family.map_or_else(|| crate::workspace::ribbon_button_label(c), |f| f.label);
                         if labels {
                             ButtonSize { width: ribbon_button_width(&painter, app.tr_label(label)), min_width: BUTTON_MIN_WIDTH }
@@ -1419,7 +1420,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                         }
                     })
                     .collect();
-                if !beginner && shown.iter().any(|c| app.toolbar_custom.in_gallery(&tab, panel, c.id)) {
+                if !filtered && shown.iter().any(|c| app.toolbar_custom.in_gallery(&tab, panel, c.id)) {
                     widths.push(ButtonSize { width: gallery_width, min_width: gallery_width });
                 }
                 PanelSize { buttons: widths }
@@ -1466,14 +1467,14 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 painter.line_segment([pos2(px, top), pos2(px, r.bottom() - 1.0)], t.tertiary_border(t.border));
             }
             let button_widths = &plan.widths;
-            let sketch_create = !beginner && tab == "SKETCH" && *panel == "CREATE";
+            let sketch_create = !filtered && tab == "SKETCH" && *panel == "CREATE";
             let enabled_panel = !cmds.is_empty() || *panel == "SELECT";
             // Per tab: panels of the same name on other tabs (MODIFY, CREATE…) list other commands,
             // and the drop-down's area remembers its size by this id (#874).
             let popup_id = ui.id().with(("panel_menu", &tab, panel));
             // Dropped on the panel's free space (all of a collapsed panel): the button goes to
             // its end.
-            let gallery: Vec<_> = shown.iter().copied().filter(|c| !beginner && app.toolbar_custom.in_gallery(&tab, panel, c.id)).collect();
+            let gallery: Vec<_> = shown.iter().copied().filter(|c| !filtered && app.toolbar_custom.in_gallery(&tab, panel, c.id)).collect();
             let large: Vec<_> = shown.iter().copied().filter(|c| !gallery.iter().any(|g| g.id == c.id)).collect();
             let drawn = if collapsed { 0 } else { plan.shown.min(button_widths.len()) };
             // Buttons narrower than the panel's minimum width (a one-button panel) are centred.
@@ -1533,7 +1534,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 if selected.id != c.id {
                     crate::scenario::publish_handle(&format!("button:{}", selected.id), br.center());
                 }
-                if !beginner && resp.drag_started() {
+                if !guided && resp.drag_started() {
                     resp.dnd_set_drag_payload(ToolbarDrag { id: c.id, from_menu: false });
                 }
                 if let Some(d) = resp.dnd_hover_payload::<ToolbarDrag>()
@@ -1546,7 +1547,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 {
                     drop = Some((d.id, *panel, Some(c.id)));
                 }
-                if !beginner && resp.secondary_clicked() {
+                if !guided && resp.secondary_clicked() {
                     menu = Some((resp.interact_pointer_pos().unwrap_or(br.left_bottom()), c.id));
                 }
                 let accent = crate::theme::TabAccent::for_tab(&t, &tab);
@@ -1860,7 +1861,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 let response = crate::ui_kit::Menu::button(ui, "»", |ui| {
                     for (panel, cmds) in &overflow {
                         crate::ui_kit::Menu::button(ui, *panel, |ui| {
-                            if tab == "SKETCH" && *panel == "CREATE" {
+                            if !filtered && tab == "SKETCH" && *panel == "CREATE" {
                                 sketch_create_menu(app, ui, cmds, dropdown_width(app, ui, cmds), &mut menu, &mut toggle);
                                 return;
                             }
@@ -1892,8 +1893,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
 
         // Teaching mode is a view of the ribbon, not a way to rewrite the Expert pins.
-        if beginner {
-            egui::DragAndDrop::clear_payload(ui.ctx());
+        if guided {
             return;
         }
         // Dragging a command: its icon follows the pointer; a toolbar button dragged off the
@@ -2131,21 +2131,21 @@ fn dropdown_row(
     let t = Tokens::get();
     let info = crate::render_workspace::interactive_command_info(app, c);
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
-    // Every row drags onto the toolbar (to pin it there); enabled rows also start their command.
-    let sense = if info.enabled { Sense::click_and_drag() } else { Sense::drag() };
+    let editable = app.teaching.profile().full;
+    let sense = if !editable { Sense::click() } else if info.enabled { Sense::click_and_drag() } else { Sense::drag() };
     let resp = ui.interact(rect, dropdown_row_id(c.id), sense);
     // Focus can settle on the following frame, after the key event has gone.
     // Keep the focused row visible even then in a drop-down taller than the window.
     if resp.has_focus() && !ui.clip_rect().contains_rect(rect) {
         resp.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
     }
-    if resp.drag_started() {
+    if editable && resp.drag_started() {
         resp.dnd_set_drag_payload(ToolbarDrag { id: c.id, from_menu: true });
     }
     // The pin at the row's end (above the row, so it takes its own clicks).
     let pr = Rect::from_center_size(pos2(rect.right() - 13.0, rect.center().y), vec2(20.0, 20.0));
-    let pin = ui.interact(pr, ui.id().with(("dropdown_pin", c.id)), Sense::click());
-    let pointer_on = (resp.hovered() || pin.hovered()) && !egui::DragAndDrop::has_any_payload(ui.ctx());
+    let pin = editable.then(|| ui.interact(pr, ui.id().with(("dropdown_pin", c.id)), Sense::click()));
+    let pointer_on = (resp.hovered() || pin.as_ref().is_some_and(|p| p.hovered())) && !egui::DragAndDrop::has_any_payload(ui.ctx());
     let label = app.tr_label(info.label).to_string();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled() && info.enabled, &label));
     crate::scenario::publish_handle(&format!("toolbar:{}", c.id), rect.center());
@@ -2172,7 +2172,9 @@ fn dropdown_row(
         crate::scenario::publish_handle(&format!("dropdown_hot:{}", c.id), rect.center());
     }
     let p = ui.painter();
-    if pointer_on || resp.has_focus() {
+    if let Some(pin) = &pin
+        && (pointer_on || resp.has_focus())
+    {
         if pin.hovered() {
             p.rect_filled(pr, t.radius_sm.saturating_sub(1), t.border.gamma_multiply(0.6));
         }
@@ -2180,7 +2182,7 @@ fn dropdown_row(
         crate::scenario::publish_handle(&format!("dropdown_pin:{}", c.id), pr.center());
     }
     let tip = if pinned { "Remove from Toolbar" } else { "Pin to Toolbar" };
-    if pin.on_hover_text(tip).clicked() {
+    if pin.is_some_and(|p| p.on_hover_text(tip).clicked()) {
         return RowAction::TogglePin;
     }
     // A disabled row says why; a documented command also shows its help (#2758).
@@ -2189,7 +2191,7 @@ fn dropdown_row(
         Some(tip) => crate::command_help::tooltip(resp, c.id, tip),
         None => resp,
     };
-    if resp.secondary_clicked() {
+    if editable && resp.secondary_clicked() {
         return RowAction::Menu(resp.interact_pointer_pos().unwrap_or(rect.left_bottom()));
     }
     if resp.clicked() && info.enabled {

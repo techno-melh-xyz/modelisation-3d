@@ -652,35 +652,20 @@ pub(crate) enum PedagogicalLevel {
     Expert,
 }
 
-pub(crate) fn beginner(app: &crate::SolveApp) -> bool {
-    app.ui.pedagogical_level == PedagogicalLevel::Beginner
-}
-
-/// The visible commands in the introductory level. The sketch exit and linked-design exit
-/// remain available so a learner can always finish or cancel an editing session.
-pub(crate) fn beginner_command(id: &str) -> bool {
-    [
-        "sketch.create",
-        "solid.extrude",
-        "solid.revolve",
-        "sketch.line",
-        "sketch.rectangle.two_point",
-        "sketch.circle.center",
-        "sketch.dimension",
-        "sketch.finish",
-        "sketch.cancel",
-        "component.finish_edit",
-    ]
-    .contains(&id)
-}
-
 /// Every design tab stays hidden until the person chooses to show it again.
 pub fn visible_tabs(app: &crate::SolveApp) -> Vec<&'static str> {
     if crate::render_workspace::active(app) {
         return Vec::new();
     }
-    if beginner(app) {
-        return if app.session.active_sketch.is_some() { vec!["SKETCH"] } else { vec!["MODEL"] };
+    let profile = app.teaching.profile();
+    if !profile.full {
+        if app.session.active_sketch.is_some() {
+            return vec!["SKETCH"];
+        }
+        let mut tabs = vec!["MODEL"];
+        let extras = TABS.iter().copied().chain(SPECIALTY_TABS.iter().map(|s| s.tab));
+        tabs.extend(extras.filter(|tab| profile.tabs.iter().any(|t| t == *tab)));
+        return tabs;
     }
     let mut tabs: Vec<_> = TABS.iter().copied().filter(|tab| tab_turned_on(app, tab)).collect();
     if app.preferences.sketch_tab_always {

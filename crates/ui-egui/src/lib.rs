@@ -194,6 +194,7 @@ pub mod op_auto;
 pub mod open_elsewhere;
 pub(crate) mod open_meshing;
 pub mod params_dialog;
+pub mod pedagogy;
 pub(crate) mod pick_index;
 pub(crate) mod place_gizmo;
 pub(crate) mod plugins;
@@ -323,9 +324,6 @@ pub struct UiState {
     pub layout: shell::LayoutMode,
     /// Ribbon tab; SHEET METAL and the contextual SKETCH join the seven design tabs.
     pub tab: String,
-    /// Teaching level selected in the application bar; independent of the current design.
-    #[serde(skip)]
-    pub(crate) pedagogical_level: workspace::PedagogicalLevel,
     /// The toolbar tab a sketch was started from; finishing the sketch goes back to it (#3250).
     /// Not saved: it only lives while a sketch is open.
     #[serde(skip)]
@@ -368,7 +366,6 @@ impl Default for UiState {
         UiState {
             layout: Default::default(),
             tab: "MODEL".into(),
-            pedagogical_level: Default::default(),
             ribbon_context: None,
             sketch_return_tab: None,
             show_browser: true,
@@ -461,6 +458,7 @@ pub struct SolveApp {
     pub embedded: bool,
     pub session: Session,
     pub ui: UiState,
+    pub teaching: pedagogy::Teaching,
     pub(crate) shell: shell::State,
     pub cam: Camera,
     /// A view change in progress (axis view, Home, Fit); any mouse navigation cancels it.
@@ -711,6 +709,7 @@ impl SolveApp {
             viewport_status_fixture: Default::default(),
             session,
             ui: UiState::default(),
+            teaching: Default::default(),
             shell: Default::default(),
             cam: Camera::default(),
             cam_anim: None,
@@ -1764,9 +1763,8 @@ impl SolveApp {
         {
             self.last_command = Some((spec.id.to_string(), spec.label.to_string()));
         }
-        // The introductory level starts a new sketch on XY with the normal sketch camera.
-        // Programmatic sketch.create and the higher teaching levels still accept any plane.
-        if id == "sketch.create" && workspace::beginner(self) {
+        // Only interactive creation follows the profile. Programmatic commands keep their plane.
+        if id == "sketch.create" && self.teaching.profile().xy {
             let before = self.settled_cam();
             if self.run(id, json!({"plane": "XY"})).is_ok() {
                 self.dialog = None;

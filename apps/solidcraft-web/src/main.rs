@@ -18,6 +18,8 @@ mod files;
 mod install;
 #[cfg(target_arch = "wasm32")]
 mod linked;
+#[cfg(target_arch = "wasm32")]
+mod moodle;
 #[cfg(any(target_arch = "wasm32", test))]
 mod space_mouse;
 
@@ -280,6 +282,7 @@ mod web {
         app: SolveApp,
         launch: crate::Launch,
         linked: crate::linked::Download,
+        moodle: crate::moodle::Reader,
         full_url: Option<String>,
         api: Api,
         files: Rc<Files>,
@@ -768,6 +771,9 @@ mod web {
         }
         fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
             self.linked.tick(&mut self.app, ui.ctx());
+            if !self.launch.embed {
+                self.moodle.tick(&mut self.app, ui.ctx());
+            }
             UNSAVED.with(|u| u.set(self.launch.persists() && solidcraft_ui_egui::documents::any_dirty(&self.app)));
             if self.launch.embed {
                 ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Chrome).edge("embed_header", ui_kit::Edge::Top).show(ui, |ui| {
@@ -951,6 +957,7 @@ mod web {
                             app,
                             launch,
                             linked,
+                            moodle: Default::default(),
                             full_url,
                             api,
                             files,

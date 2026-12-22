@@ -1,0 +1,22 @@
+{
+  "en": {
+    "teaching.admin": "Sign in to Moodle and configure",
+    "teaching.failed": "Could not load Moodle levels. Current settings remain active.",
+    "teaching.loaded": "Moodle settings applied.",
+    "teaching.loading": "Loading the four levels…",
+    "teaching.local": "Using built-in settings.",
+    "teaching.note": "Moodle site administrators can choose tools and the initial sketch plane for each level, from Beginner to Expert.",
+    "teaching.refresh": "Refresh settings",
+    "teaching.title": "Teaching levels"
+  },
+  "fr": {
+    "teaching.admin": "Connexion Moodle et réglages",
+    "teaching.failed": "Impossible de charger les niveaux Moodle. Les réglages actuels restent actifs.",
+    "teaching.loaded": "Réglages Moodle appliqués.",
+    "teaching.loading": "Chargement des quatre niveaux…",
+    "teaching.local": "Réglages intégrés actifs.",
+    "teaching.note": "Les administrateurs du site Moodle peuvent choisir les outils visibles et le plan de départ pour chaque niveau, de Débutant à Expert.",
+    "teaching.refresh": "Actualiser les réglages",
+    "teaching.title": "Niveaux pédagogiques"
+  }
+}

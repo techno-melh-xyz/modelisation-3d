@@ -144,7 +144,7 @@ fn create_sketch_uses_card_and_still_starts_immediately_on_plane_pick() {
 fn beginner_ribbon_and_xy_sketch_use_only_the_introductory_tools() {
     let mut h = Harness::new();
     h.app.home.open = false;
-    h.app.ui.pedagogical_level = crate::workspace::PedagogicalLevel::Beginner;
+    h.app.teaching.level = crate::workspace::PedagogicalLevel::Beginner;
     h.call("ui.resize", json!({"width":1600,"height":900}));
     h.call("ui.view", json!({"view":"iso"}));
     h.frames(3);
@@ -167,7 +167,7 @@ fn beginner_ribbon_and_xy_sketch_use_only_the_introductory_tools() {
     assert!(scenario::handle_at("button:sketch.trim").is_none());
     h.app.cancel_sketch();
     h.frames(3);
-    h.app.ui.pedagogical_level = crate::workspace::PedagogicalLevel::Expert;
+    h.app.teaching.level = crate::workspace::PedagogicalLevel::Expert;
     h.frames(3);
     assert!(crate::workspace::visible_tabs(&h.app).contains(&"SURFACE"));
     h.app.start("sketch.create");
