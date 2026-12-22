@@ -879,6 +879,9 @@ macro_rules! preference_settings {
     };
 }
 
+/// The MELH web edition starts with a light interface; desktop defaults stay unchanged.
+pub(crate) const DEFAULT_DARK: bool = !cfg!(target_arch = "wasm32");
+
 preference_settings! {
     /// Units of new designs.
     default_units: String = "mm".into(), PAGE_DESIGN;
@@ -1037,7 +1040,7 @@ preference_settings! {
     joint_rotation_fine: f64 = 0.1, PAGE_DESIGN;
     /// `dark`, `light` or `system` (follow the operating system), or a theme file's id: a
     /// built-in one (`gruvbox-dark`, …) or one of `custom_themes` (#2255).
-    theme: String = "dark".into(), PAGE_INTERFACE;
+    theme: String = if DEFAULT_DARK { "dark".into() } else { "light".into() }, PAGE_INTERFACE;
     /// The 3D view's colours: the theme's own, or the Light or Dark theme's whatever the window
     /// uses (#4146).
     viewport_theme: crate::theme::ViewportTheme = crate::theme::ViewportTheme::Theme, PAGE_INTERFACE;
@@ -1832,7 +1835,7 @@ fn defaults(app: &mut SolveApp, page: usize) {
         }
         PAGE_INTERFACE => {
             app.prefs_window.follow.launch = None;
-            app.ui.dark = true;
+            app.ui.dark = DEFAULT_DARK;
             app.ui.layout = app.preferences.layout;
             app.ui.show_navigation_bar = true;
         }

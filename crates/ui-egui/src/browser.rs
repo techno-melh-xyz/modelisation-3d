@@ -1708,12 +1708,14 @@ fn doc_settings(app: &mut SolveApp, ui: &mut egui::Ui, depth: usize) {
             app.prefs_window.open = true;
         }
     }
-    let params = format!("Parameters ({})", app.session.doc.params.len());
-    if draw_row(ui, ui.id().with("params"), &Row { depth: depth + 1, icon: "params", label: &params, ..Default::default() }).clicked {
-        if app.params.is_some() {
-            app.params = None;
-        } else {
-            app.start("parameters.change");
+    if matches!(app.teaching.level, crate::workspace::PedagogicalLevel::Advanced | crate::workspace::PedagogicalLevel::Expert) {
+        let params = format!("Parameters ({})", app.session.doc.params.len());
+        if draw_row(ui, ui.id().with("params"), &Row { depth: depth + 1, icon: "params", label: &params, ..Default::default() }).clicked {
+            if app.params.is_some() {
+                app.params = None;
+            } else {
+                app.start("parameters.change");
+            }
         }
     }
     if draw_row(ui, ui.id().with("design_properties"), &Row { depth: depth + 1, icon: "settings", label: "Design Properties", ..Default::default() })
@@ -1843,7 +1845,10 @@ fn named_view_rows(app: &mut SolveApp, ui: &mut egui::Ui, depth: usize, acts: &m
         return;
     }
     for (label, view) in STANDARD_VIEWS {
-        let r = draw_row(ui, ui.id().with(("stdview", view)), &Row { depth: depth + 1, icon: "home", label, ..Default::default() });
+        // Keep Home as the internal identifier for saved context-menu actions. In French the
+        // standard isometric orientation (existing view.home command) is the teaching "Vue en perspective".
+        let display = if view == "home" && app.preferences.language == "fr" { "ui.perspective_view" } else { label };
+        let r = draw_row(ui, ui.id().with(("stdview", view)), &Row { depth: depth + 1, icon: "home", label: display, ..Default::default() });
         if r.double {
             app.animate_view(view);
         }
