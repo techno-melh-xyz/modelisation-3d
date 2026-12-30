@@ -76,27 +76,23 @@ jobs:
 
           echo "Execution Pages : $RUN_ID"
 
-          mkdir -p previous-site
-
-          gh run download "$RUN_ID" \
+          mkdir -p previous-site extracted-site
+          if gh run download "$RUN_ID" \
             --name github-pages \
-            --dir previous-site
+            --dir previous-site && [ -f previous-site/artifact.tar ]; then
+            tar -xf previous-site/artifact.tar -C extracted-site
+            test -f extracted-site/index.html
+            echo "Site complet recupere"
+          else
+            echo "Archive Pages indisponible : reutilisation de l'application compilee"
+            mkdir -p extracted-site/app
+            gh run download "$RUN_ID" \
+              --name solidcraft-web-dist \
+              --dir extracted-site/app
+          fi
 
-          test -f previous-site/artifact.tar
-
-      - name: Extraire le site existant
-        run: |
-          set -euo pipefail
-
-          mkdir -p extracted-site
-
-          tar -xf previous-site/artifact.tar \
-            -C extracted-site
-
-          test -f extracted-site/index.html
           test -f extracted-site/app/index.html
-
-          echo "Site existant recupere"
+          echo "Application existante recuperee"
 
       - name: Assembler le nouveau site
         run: |
