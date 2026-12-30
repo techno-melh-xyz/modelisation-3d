@@ -300,6 +300,7 @@ pub mod view_pick;
 pub mod viewport;
 mod viewport_layout;
 mod viewport_status_fixture;
+mod woodworking;
 pub mod workspace;
 
 use std::sync::mpsc::Receiver;
@@ -324,6 +325,10 @@ pub struct UiState {
     pub layout: shell::LayoutMode,
     /// Ribbon tab; SHEET METAL and the contextual SKETCH join the seven design tabs.
     pub tab: String,
+    /// Two ribbon layouts on the same modelling session.
+    pub woodworking: bool,
+    #[serde(skip)]
+    wood_form: Option<woodworking::Form>,
     /// The toolbar tab a sketch was started from; finishing the sketch goes back to it (#3250).
     /// Not saved: it only lives while a sketch is open.
     #[serde(skip)]
@@ -366,6 +371,8 @@ impl Default for UiState {
         UiState {
             layout: Default::default(),
             tab: "MODEL".into(),
+            woodworking: false,
+            wood_form: None,
             ribbon_context: None,
             sketch_return_tab: None,
             show_browser: true,
@@ -1343,6 +1350,7 @@ impl SolveApp {
                     prefs::apply_new_design(self);
                 }
                 if matches!(id, "file.new" | "doc.open" | "doc.recover") {
+                    self.ui.wood_form = None;
                     documents::reset_chat(self);
                     self.edit_in_place.active = None;
                     render_workspace::reset_document(self);
@@ -2740,6 +2748,7 @@ impl SolveApp {
         shortcut_box::show(self, ui.ctx());
         prefs::show(self, ui.ctx());
         toolbar_custom::window(self, ui.ctx());
+        woodworking::show(self, ui.ctx());
     }
 
     fn show_workspace(&mut self, ui: &mut egui::Ui) {

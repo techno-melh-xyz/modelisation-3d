@@ -653,10 +653,42 @@ pub(crate) enum PedagogicalLevel {
     Expert,
 }
 
+/// Changing the ribbon never closes a document, finishes a sketch or resets picks.
+pub(crate) fn enter(app: &mut crate::SolveApp, target: &str) -> Result<(), String> {
+    let wood = match target {
+        "render" => {
+            crate::render_workspace::enter(app, true)?;
+            app.ui.wood_form = None;
+            return Ok(());
+        }
+        "woodworking" => true,
+        "design" => false,
+        _ => return Err("workspace must be design, woodworking or render".into()),
+    };
+    if crate::render_workspace::active(app) {
+        crate::render_workspace::enter(app, false)?;
+    }
+    app.ui.woodworking = wood;
+    app.ui.wood_form = None;
+    sync_context(app);
+    Ok(())
+}
+
 /// Every design tab stays hidden until the person chooses to show it again.
 pub fn visible_tabs(app: &crate::SolveApp) -> Vec<&'static str> {
     if crate::render_workspace::active(app) {
         return Vec::new();
+    }
+    if app.ui.woodworking {
+        if app.session.active_sketch.is_some() {
+            return vec!["SKETCH"];
+        }
+        let mut tabs = vec!["MODEL"];
+        if app.preferences.sketch_tab_always {
+            tabs.push("SKETCH");
+        }
+        tabs.extend_from_slice(crate::woodworking::TABS);
+        return tabs;
     }
     let profile = app.teaching.profile();
     if !profile.full {
@@ -703,6 +735,15 @@ pub fn starts_a_sketch(app: &crate::SolveApp, id: &str) -> bool {
 /// metal, and sheet metal over weldments.
 pub fn sync_context(app: &mut crate::SolveApp) {
     if crate::render_workspace::active(app) {
+        return;
+    }
+    if app.ui.woodworking && app.session.active_sketch.is_none() {
+        if app.ui.ribbon_context.take().is_some_and(|c| c.starts_with("sketch:")) {
+            app.ui.tab = app.ui.sketch_return_tab.take().unwrap_or_default();
+        }
+        if !visible_tabs(app).contains(&app.ui.tab.as_str()) {
+            app.ui.tab = "MODEL".into();
+        }
         return;
     }
     let context = app
@@ -755,6 +796,9 @@ pub fn select_command_tab(app: &mut crate::SolveApp, id: &str) {
 /// already lists it, or its home tab can't be shown.
 pub fn command_tab(app: &crate::SolveApp, id: &str) -> Option<&'static str> {
     let c = solidcraft_engine::find_command(id)?;
+    if app.ui.woodworking && crate::woodworking::lists(&app.ui.tab, id) {
+        return None;
+    }
     // Keep the tab a toolbar click came from when it already lists this shared command.
     if crate::toolbar_custom::panel_lists(&app.ui.tab).iter().any(|(_, cmds, _)| cmds.iter().any(|c| c.id == id)) {
         return None;
@@ -810,6 +854,121 @@ pub fn legacy_buttons(tab: &str, panel: &str) -> Vec<&'static str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn woodworking_ribbon_keeps_real_parts_across_workspaces_and_sketches() {
+        use crate::woodworking::{Form, Tool, apply};
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.language = "fr".into();
+        h.app.teaching.level = PedagogicalLevel::Beginner;
+        let click = |h: &mut crate::scenario::Harness, handle: &str| {
+            h.frames(3);
+            h.step(&json!({"click":{"handle":handle}})).unwrap();
+            h.frames(3);
+        };
+        click(&mut h, "ribbon:workspace");
+        click(&mut h, "menu:ui.workspace.wood");
+        assert!(h.app.ui.woodworking);
+        assert_eq!(visible_tabs(&h.app), ["MODEL", "wood.panels", "wood.furniture", "wood.joints", "wood.hardware", "wood.build"]);
+        click(&mut h, "tab:wood.furniture");
+        click(&mut h, "wood.cabinet");
+        assert_eq!(h.app.ui.wood_form.as_ref().unwrap().tool, Tool::Cabinet);
+        click(&mut h, "dialog:ok");
+        let state = h.app.session.model.state();
+        assert_eq!(state.bodies.len(), 6, "{:?}", h.app.ui.wood_form);
+        assert_eq!(h.app.session.undo.len(), 1);
+        let selected: Vec<_> = [0, 1, 5].iter().map(|&i: &usize| solidcraft_engine::Sel::Body { name: state.bodies[i].name.clone() }).collect();
+        h.app.run("select.set", json!({"items":selected})).unwrap();
+        let before = h.app.session.doc.clone();
+        for tab in ["wood.panels", "wood.hardware", "wood.furniture", "wood.joints"] {
+            click(&mut h, &format!("tab:{tab}"));
+            assert_eq!(h.app.ui.tab, tab);
+            assert_eq!(h.app.session.selection, selected);
+        }
+        click(&mut h, "ribbon:workspace");
+        click(&mut h, "menu:ui.workspace.design");
+        assert!(!h.app.ui.woodworking);
+        assert!(std::sync::Arc::ptr_eq(&before, &h.app.session.doc));
+        assert_eq!(h.app.session.selection, selected);
+        enter(&mut h.app, "woodworking").unwrap();
+        assert_eq!(h.app.session.selection, selected);
+        enter(&mut h.app, "render").unwrap();
+        assert!(crate::render_workspace::active(&h.app));
+        enter(&mut h.app, "woodworking").unwrap();
+        assert_eq!(h.app.session.selection, selected);
+        assert!(std::sync::Arc::ptr_eq(&before, &h.app.session.doc));
+        h.app.ui.tab = "wood.joints".into();
+        let join = Form::new(&h.app, Tool::Dowel, "wood.dowel", "cylinder");
+        apply(&mut h.app, &join).unwrap();
+        let joined = h.app.session.model.state();
+        assert_eq!(joined.bodies.len(), 10);
+        assert_eq!(h.app.session.selection, selected);
+        for i in [0, 1, 5] {
+            let holes = if i == 5 { 4. } else { 2. };
+            let board = &state.bodies[i];
+            let loss = board.measure().unwrap().volume - joined.body(&board.name).unwrap().measure().unwrap().volume;
+            assert!((loss - holes * std::f64::consts::PI * 16. * 12.).abs() < 1., "{loss}");
+        }
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.app.session.model.state().bodies.len(), 6);
+        click(&mut h, "tab:wood.build");
+        let rev = h.app.session.revision;
+        click(&mut h, "wood.cnc");
+        assert_eq!(h.app.session.revision, rev);
+        assert!(h.app.ui.wood_form.is_none());
+        h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+        assert_eq!(visible_tabs(&h.app), ["SKETCH"]);
+        h.app.run("sketch.finish", json!({})).unwrap();
+        assert_eq!(h.app.ui.tab, "wood.build");
+    }
+
+    #[test]
+    fn woodworking_bookcase_dimensions_drive_shelves_and_cut_list() {
+        use crate::woodworking::{Form, Tool, apply, cut_list};
+        let mut h = crate::scenario::Harness::new();
+        enter(&mut h.app, "woodworking").unwrap();
+        let key = format!("M{}_L", h.app.session.doc.next_id);
+        let form = Form::new(&h.app, Tool::Bookcase, "wood.bookcase", "pattern_rect");
+        apply(&mut h.app, &form).unwrap();
+        let state = h.app.session.model.state();
+        assert_eq!(state.bodies.len(), 9);
+        let shelf = state.bodies[5].name.clone();
+        assert_eq!(cut_list(&h.app, &[]).lines().count(), 10);
+        h.app.run("parameters.change", json!({"name":key,"expression":"950 mm","unit":"mm"})).unwrap();
+        let report = cut_list(&h.app, &[shelf]);
+        assert_eq!(report.lines().count(), 2);
+        assert!(report.ends_with("\t914.00\t302.00\t18.00"), "{report}");
+        h.app.ui.tab = "wood.panels".into();
+        assert_eq!(command_tab(&h.app, "solid.move"), None);
+    }
+
+    #[test]
+    fn woodworking_panels_tenons_and_handles_are_native_undoable_features() {
+        use crate::woodworking::{Form, Tool, apply};
+        let mut h = crate::scenario::Harness::new();
+        enter(&mut h.app, "woodworking").unwrap();
+        for (name, z) in [("A", 0), ("B", 18), ("C", 200)] {
+            let mut f = Form::new(&h.app, Tool::Panel, "wood.panel", "box");
+            f.name = name.to_owned();
+            f.xyz[2] = z.to_string();
+            apply(&mut h.app, &f).unwrap();
+        }
+        let pick = |name: &str| solidcraft_engine::Sel::Body { name: name.into() };
+        h.app.run("select.set", json!({"items":[pick("A"),pick("B"),pick("C")]})).unwrap();
+        let old = h.app.session.doc.clone();
+        let f = Form::new(&h.app, Tool::Tenon, "wood.tenon", "combine");
+        assert!(apply(&mut h.app, &f).is_err());
+        assert!(std::sync::Arc::ptr_eq(&old, &h.app.session.doc));
+        h.app.run("select.set", json!({"items":[pick("A"),pick("B")]})).unwrap();
+        apply(&mut h.app, &f).unwrap();
+        assert_eq!(h.app.session.model.state().bodies.len(), 5);
+        h.app.run("select.set", json!({"items":[pick("C")]})).unwrap();
+        let knob = Form::new(&h.app, Tool::Handle, "wood.handle", "sweep");
+        apply(&mut h.app, &knob).unwrap();
+        assert_eq!(h.app.session.model.state().bodies.len(), 8);
+        h.app.run("edit.undo", json!({})).unwrap();
+        assert_eq!(h.app.session.model.state().bodies.len(), 5);
+    }
 
     #[test]
     fn modify_groups_order_commands_and_keep_unlisted_commands_at_the_end() {

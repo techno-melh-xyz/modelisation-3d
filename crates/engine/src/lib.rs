@@ -355,6 +355,15 @@ struct ComputedCommand {
 }
 
 impl ComputedCommands {
+    /// Group a bounded sequence of modelling commands into one undo step.
+    pub fn group_undo(&mut self) -> Result<()> {
+        if self.steps.len() > MAX_UNDO {
+            return Err(EngineError::Other("Too many commands for a single undo step".into()));
+        }
+        self.computed.undo.truncate(1);
+        Ok(())
+    }
+
     /// Whether the source design and authoring context still match this result.
     pub fn is_current(&self, session: &Session) -> bool {
         let source = &self.source;

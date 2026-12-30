@@ -360,6 +360,7 @@ pub(crate) fn workspace_menu(ui: &mut egui::Ui, items: &[Item], key_row: Option<
             for (k, item) in items.iter().enumerate() {
                 let (slug, description, tabs) = match item.label.as_str() {
                     "Design" => ("design", "ui.workspace_design_description", Some("ui.workspace_design_tabs")),
+                    "Woodworking" => ("woodworking", "wood.description", Some("wood.tabs")),
                     "Render" => ("render", "ui.workspace_render_description", Some("ui.workspace_render_tabs")),
                     "Animation" => ("animation", "ui.workspace_animation_description", None),
                     "Simulation" => ("simulation", "ui.workspace_simulation_description", None),
@@ -399,7 +400,7 @@ pub(crate) fn workspace_menu(ui: &mut egui::Ui, items: &[Item], key_row: Option<
                     icons::paint_icon(ui.painter(), tile.shrink(t.space_6 + 1.0), &item.icon, if item.enabled { 1.0 } else { 0.35 });
                 }
                 let text = if item.enabled { t.text } else { t.text_dim };
-                let name = crate::i18n::tr_label(&item.label);
+                let name = if slug == "woodworking" { crate::i18n::tr("wood.title") } else { crate::i18n::tr_label(&item.label) };
                 let x = r.left() + 74.0;
                 let y = r.top() + 17.0;
                 let galley = egui::WidgetText::from(egui::RichText::new(name).semibold().size(crate::theme::Tokens::get().font_heading).color(text))

@@ -328,14 +328,11 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         let selector_rect = Rect::from_min_size(pos2(left + 5.0, r.center().y - 14.0), vec2(selector_width, 28.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(selector_rect), |ui| {
             ui.set_width(selector_width);
-            egui::ComboBox::from_id_salt("pedagogical_level_selector")
-                .selected_text(label)
-                .width(selector_width - 25.0)
-                .show_ui(ui, |ui| {
-                    for (value, name) in levels {
-                        ui.selectable_value(&mut level, value, name);
-                    }
-                });
+            egui::ComboBox::from_id_salt("pedagogical_level_selector").selected_text(label).width(selector_width - 25.0).show_ui(ui, |ui| {
+                for (value, name) in levels {
+                    ui.selectable_value(&mut level, value, name);
+                }
+            });
         });
         if level != app.teaching.level {
             app.teaching.level = level;
@@ -999,7 +996,7 @@ fn ribbon_label_lines(painter: &egui::Painter, label: &str, width: f32) -> Vec<S
     lines
 }
 
-fn ribbon_button_galley(painter: &egui::Painter, label: &str, width: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+pub(crate) fn ribbon_button_galley(painter: &egui::Painter, label: &str, width: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let lines = ribbon_button_lines(painter, label, width);
     // Explicit newlines only: egui must never split an oversized word.
     let size = crate::theme::Tokens::get().font_body;
@@ -1023,6 +1020,9 @@ fn ribbon_label_top(whole: Rect, height: f32) -> f32 {
 
 /// Ribbon headings use the translated labels, with normal word casing instead of registry caps.
 pub(crate) fn ribbon_label(app: &SolveApp, label: &str) -> String {
+    if crate::woodworking::TABS.contains(&label) {
+        return app.tr(label).into();
+    }
     let label = crate::workspace::word_cased(app.tr_label(crate::workspace::tab_label(label)));
     // Partial catalogs may already translate the word-cased name (for example "Model").
     app.tr_label(&label).to_string()
@@ -1088,7 +1088,7 @@ fn ribbon_tabs(app: &mut SolveApp, ui: &mut egui::Ui, row: Rect) {
     // A plus after the last tab opens the toolbar's menu, so tabs can be shown or hidden without
     // knowing about the right-click; it stays when every tab is hidden. The Render workspace's
     // one tab can't be hidden.
-    let add = !crate::render_workspace::active(app) && app.teaching.profile().full;
+    let add = !crate::render_workspace::active(app) && !app.ui.woodworking && app.teaching.profile().full;
     let add_size = TAB_ROW_HEIGHT - 2.0 * RIBBON_TAB_INSET;
     let tabs_width: f32 = widths.iter().sum::<f32>()
         + tabs.len().saturating_sub(1) as f32 * 2.0
@@ -1178,7 +1178,7 @@ fn ribbon_tabs(app: &mut SolveApp, ui: &mut egui::Ui, row: Rect) {
                     if response.clicked() {
                         app.ui.tab = tab.to_string();
                     }
-                    if response.secondary_clicked() && app.teaching.profile().full {
+                    if response.secondary_clicked() && !app.ui.woodworking && app.teaching.profile().full {
                         crate::context_menu::open_for(
                             app,
                             response.interact_pointer_pos().unwrap_or(tr.left_bottom()),
@@ -1276,7 +1276,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
         let painter = ui.painter().clone();
         let bg = ui.interact(if floating { cards.ribbon } else { r }, ui.id().with("toolbar_bg"), Sense::click());
-        if bg.secondary_clicked() && app.teaching.profile().full {
+        if bg.secondary_clicked() && !app.ui.woodworking && app.teaching.profile().full {
             crate::context_menu::open_for(app, bg.interact_pointer_pos().unwrap_or(r.left_bottom()), crate::context_menu::Target::Toolbar);
         }
         let wresp = ui.interact(ws, ui.id().with("workspace_switcher"), Sense::click());
@@ -1304,7 +1304,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         if render {
             crate::ui_kit::StageBar::workspace(ui, ws, "ws_render", app.tr("ui.render"), app.tr("ui.ribbon_workspace"));
         } else {
-            let workspace_icon = if render { "ws_render" } else { "ws_design" };
+            let workspace_icon = if app.ui.woodworking { "box" } else { "ws_design" };
             icons::paint_icon(
                 &painter,
                 Rect::from_center_size(pos2(ws.center().x, ws.top() + if labels { 39.0 } else { 25.0 }), vec2(30.0, 30.0)),
@@ -1314,7 +1314,7 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             ribbon_text(
                 ui,
                 pos2(ws.center().x, ws.top() + if labels { 69.0 } else { 50.0 }),
-                app.tr(if render { "ui.render" } else { "ui.design" }),
+                app.tr(if app.ui.woodworking { "wood.title" } else { "ui.design" }),
                 t.font_button,
                 t.text,
                 true,
@@ -1344,6 +1344,11 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
         ribbon_tabs(app, ui, Rect::from_min_max(pos2(ribbon_left, r.top()), pos2(r.right(), r.top() + TAB_ROW_HEIGHT)));
         // Panels.
         let tab = app.ui.tab.clone();
+        if app.ui.woodworking && crate::woodworking::TABS.contains(&tab.as_str()) {
+            let area = Rect::from_min_max(pos2(ribbon_left, r.top() + TAB_ROW_HEIGHT), r.max);
+            crate::woodworking::ribbon(app, ui, area, labels);
+            return;
+        }
         // The command whose tool or dialog is open right now, shown pressed in the toolbar.
         let running: Option<String> = match (&app.tool, &app.dialog) {
             (Some(tool), _) => Some(tool.cmd.to_string()),
@@ -1380,6 +1385,9 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
             .filter_map(|(panel, mut cmds, promote)| {
                 // Filter the full menu as well as the promoted icons, and ignore custom pins
                 // on guided tabs without changing the saved Expert ribbon.
+                if app.ui.woodworking {
+                    cmds.retain(|c| !c.id.starts_with("sheet.") && !c.id.starts_with("frame."));
+                }
                 let mut shown = if filtered {
                     cmds.retain(|c| app.teaching.profile().allows(&tab, c.id));
                     if cmds.is_empty() {
@@ -1387,7 +1395,11 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
                     }
                     cmds.clone()
                 } else {
-                    crate::toolbar_custom::buttons(app, &tab, panel, &cmds, promote)
+                    let mut buttons = crate::toolbar_custom::buttons(app, &tab, panel, &cmds, promote);
+                    if app.ui.woodworking {
+                        buttons.retain(|c| !c.id.starts_with("sheet.") && !c.id.starts_with("frame."));
+                    }
+                    buttons
                 };
                 // Gallery cells are painted together after the large buttons, in reading order.
                 if tab == "SKETCH" && panel == "CONSTRAIN" {
@@ -2132,7 +2144,13 @@ fn dropdown_row(
     let info = crate::render_workspace::interactive_command_info(app, c);
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
     let editable = app.teaching.profile().full;
-    let sense = if !editable { Sense::click() } else if info.enabled { Sense::click_and_drag() } else { Sense::drag() };
+    let sense = if !editable {
+        Sense::click()
+    } else if info.enabled {
+        Sense::click_and_drag()
+    } else {
+        Sense::drag()
+    };
     let resp = ui.interact(rect, dropdown_row_id(c.id), sense);
     // Focus can settle on the following frame, after the key event has gone.
     // Keep the focused row visible even then in a drop-down taller than the window.
