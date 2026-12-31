@@ -1,0 +1,43 @@
+name: Vérification des caissons
+on:
+  push:
+    branches: [pedagogie/verification-caissons]
+permissions:
+  contents: read
+jobs:
+  caissons:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_CI_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - name: Vérifier la syntaxe des modules modifiés
+        run: rustfmt --edition 2024 --config skip_children=true --emit stdout crates/ui-egui/src/woodworking.rs crates/engine/src/lib.rs > /dev/null
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: test-caisson
+          cache-on-failure: true
+      - name: Compiler les tests
+        run: cargo test --locked --profile ci -p solidcraft-ui-egui --lib --no-run
+      - name: Vérifier les caissons et les doubles rangées
+        run: timeout 360 cargo test --locked --profile ci -p solidcraft-ui-egui --lib woodworking::tests -- --nocapture --test-threads=1
+      - name: Vérifier les transactions du moteur
+        run: cargo test --locked --profile ci -p solidcraft-engine --lib computed_commands_tests
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: test-caisson-web
+          cache-on-failure: true
+      - run: cargo check --locked --target wasm32-unknown-unknown -p solidcraft-web
