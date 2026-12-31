@@ -3,7 +3,7 @@
 use crate::{SolveApp, i18n::tr, theme::Tokens, ui_kit};
 use egui::{Rect, pos2, vec2};
 use serde_json::{Value, json};
-use solidcraft_engine::{Sel, geom::Aabb3};
+use solidcraft_engine::{Sel, geom::{Aabb3, Vec3}};
 
 pub const TABS: &[&str] = &["wood.panels", "wood.furniture", "wood.joints", "wood.hardware", "wood.build"];
 
@@ -184,6 +184,61 @@ impl Default for GridOptions {
 }
 
 #[derive(Clone, Debug)]
+struct DoorOptions {
+    pair: bool,
+    left: String,
+    right: String,
+    top: String,
+    bottom: String,
+    gap: String,
+}
+
+impl Default for DoorOptions {
+    fn default() -> Self {
+        Self { pair: false, left: "0".into(), right: "0".into(), top: "0".into(), bottom: "0".into(), gap: "2".into() }
+    }
+}
+
+struct DoorLayout {
+    x: Dim,
+    z: Dim,
+    width: Dim,
+    height: Dim,
+    gap: Dim,
+    lower_trim: Dim,
+}
+
+impl DoorOptions {
+    fn fields(&mut self, ui: &mut egui::Ui) {
+        ui_kit::checkbox(ui, tr("wood.door_pair"), &mut self.pair);
+        ui_kit::section(ui, "wood_door_gaps", tr("wood.door_gaps"), true, |ui| {
+            ui_kit::text_row(ui, tr("wood.door_top_gap"), &mut self.top, "mm");
+            ui_kit::text_row(ui, tr("wood.door_bottom_gap"), &mut self.bottom, "mm");
+            ui_kit::text_row(ui, tr("wood.door_left_gap"), &mut self.left, "mm");
+            ui_kit::text_row(ui, tr("wood.door_right_gap"), &mut self.right, "mm");
+            if self.pair {
+                ui_kit::text_row(ui, tr("wood.door_centre_gap"), &mut self.gap, "mm");
+            }
+        });
+    }
+
+    fn layout(&self, x: &Dim, z: &Dim, span: &Dim, available: &Dim) -> Result<DoorLayout, String> {
+        let left = number(&self.left, 0.0, span.v)?;
+        let right = number(&self.right, 0.0, span.v)?;
+        let bottom = number(&self.bottom, 0.0, available.v)?;
+        let top = number(&self.top, 0.0, available.v)?;
+        let gap = if self.pair { number(&self.gap, 0.0, span.v)? } else { 0.0 };
+        let width = span.minus(&Dim::constant(left + right + gap)).div(if self.pair { 2 } else { 1 });
+        let height = available.minus(&Dim::constant(bottom + top));
+        if width.v < 0.1 || height.v < 0.1 {
+            return Err(tr("wood.door_gap_error").into());
+        }
+        let lower_trim = Dim::constant(bottom);
+        Ok(DoorLayout { x: x.plus(&Dim::constant(left)), z: z.plus(&lower_trim), width, height, gap: Dim::constant(gap), lower_trim })
+    }
+}
+
+#[derive(Clone, Debug)]
 struct HingeOptions {
     enabled: bool,
     pattern: usize,
@@ -219,17 +274,37 @@ impl Default for HingeOptions {
     }
 }
 impl HingeOptions {
-    fn fields(&mut self, ui: &mut egui::Ui) {
+    fn choose_pattern(&mut self, new: usize) {
+        if new == self.pattern {
+            return;
+        }
+        self.pattern = new;
+        if new != 4 {
+            let (diameter, edge) = if new == 3 { ("26", "20") } else { ("35", "22.5") };
+            self.cup_diameter = diameter.into();
+            self.cup_edge = edge.into();
+            if let Ok((spacing, offset)) = self.screw_pattern() {
+                self.screw_spacing = spacing.to_string();
+                self.screw_offset = offset.to_string();
+            }
+        }
+    }
+
+    fn fields(&mut self, ui: &mut egui::Ui, pair: bool) {
         ui_kit::section(ui, "wood_hinges", tr("wood.hinges"), false, |ui| {
             ui_kit::checkbox(ui, tr("wood.hinges_enable"), &mut self.enabled);
             if !self.enabled {
                 return;
             }
+            let mut selected = self.pattern;
             ui_kit::choice_row(
-                ui, tr("wood.hinge_pattern"), "wood_hinge_pattern", &mut self.pattern,
-                &[tr("wood.hinge_standard"), tr("wood.hinge_blum"), tr("wood.hinge_hettich"), tr("wood.custom")],
+                ui, tr("wood.hinge_pattern"), "wood_hinge_pattern", &mut selected,
+                &[tr("wood.hinge_standard"), tr("wood.hinge_blum"), tr("wood.hinge_hettich"), tr("wood.hinge_mini"), tr("wood.custom")],
             );
-            ui_kit::choice_row(ui, tr("wood.hinge_side"), "wood_hinge_side", &mut self.side, &[tr("wood.left"), tr("wood.right")]);
+            self.choose_pattern(selected);
+            if !pair {
+                ui_kit::choice_row(ui, tr("wood.hinge_side"), "wood_hinge_side", &mut self.side, &[tr("wood.left"), tr("wood.right")]);
+            }
             ui_kit::text_row(ui, tr("wood.hinge_count"), &mut self.count, "2 – 8");
             ui_kit::text_row(ui, tr("wood.hinge_bottom"), &mut self.bottom, "mm");
             ui_kit::text_row(ui, tr("wood.hinge_top"), &mut self.top, "mm");
@@ -238,7 +313,7 @@ impl HingeOptions {
             ui_kit::text_row(ui, tr("wood.hinge_cup_edge"), &mut self.cup_edge, "mm");
             ui_kit::text_row(ui, tr("wood.hinge_screw_diameter"), &mut self.screw_diameter, "mm");
             ui_kit::text_row(ui, tr("wood.hinge_screw_depth"), &mut self.screw_depth, "mm");
-            if self.pattern == 3 {
+            if self.pattern == 4 {
                 ui_kit::text_row(ui, tr("wood.hinge_screw_spacing"), &mut self.screw_spacing, "mm");
                 ui_kit::text_row(ui, tr("wood.hinge_screw_offset"), &mut self.screw_offset, "mm");
             } else if let Ok((spacing, offset)) = self.screw_pattern() {
@@ -256,7 +331,8 @@ impl HingeOptions {
             0 => Ok((48.0, 6.0)),
             1 => Ok((45.0, 9.5)),
             2 => Ok((52.0, 5.5)),
-            3 => Ok((number(&self.screw_spacing, 2.0, 200.0)?, number(&self.screw_offset, -100.0, 100.0)?)),
+            3 => Ok((38.0, 7.5)),
+            4 => Ok((number(&self.screw_spacing, 2.0, 200.0)?, number(&self.screw_offset, -100.0, 100.0)?)),
             _ => Err(tr("wood.invalid").into()),
         }
     }
@@ -283,6 +359,7 @@ struct CabinetOptions {
     system32: bool,
     hole_depth: String,
     grid: GridOptions,
+    doors: DoorOptions,
     hinges: HingeOptions,
     framed: Option<(u64, Rect)>,
 }
@@ -308,6 +385,7 @@ impl Default for CabinetOptions {
             system32: false,
             hole_depth: "12".into(),
             grid: GridOptions::default(),
+            doors: DoorOptions::default(),
             hinges: HingeOptions::default(),
             framed: None,
         }
@@ -451,8 +529,58 @@ impl CabinetOptions {
     }
 }
 
+struct CabinetJob {
+    commands: Batch,
+    next: usize,
+    transaction: solidcraft_engine::ComputedCommands,
+}
+
+impl CabinetJob {
+    fn new(app: &SolveApp, form: &Form) -> Result<Self, String> {
+        let commands = cabinet_commands(app, form)?;
+        if !solidcraft_engine::ComputedCommands::fits_undo_group(commands.len()) {
+            return Err(tr("wood.cabinet_complex").into());
+        }
+        let transaction = app.session.scratch().compute_commands(&[], None).map_err(|e| e.to_string())?;
+        Ok(Self { commands, next: 0, transaction })
+    }
+
+    fn advance(mut self, app: &mut SolveApp) -> Result<Option<Self>, String> {
+        if !self.transaction.is_current(&app.session) {
+            return Err(tr("wood.cabinet_changed").into());
+        }
+        let step = self.commands.get(self.next).ok_or_else(|| tr("wood.invalid").to_owned())?;
+        self.transaction = self.transaction.extend_commands(std::slice::from_ref(step)).map_err(|e| e.to_string())?;
+        self.next += 1;
+        if self.next < self.commands.len() {
+            return Ok(Some(self));
+        }
+        self.transaction.group_undo().map_err(|e| e.to_string())?;
+        crate::dialogs::adopt_dialog(app, self.transaction)?;
+        app.fit_view();
+        Ok(None)
+    }
+}
+
+/// A UI snapshot copies the settings, never the active scratch transaction.
+#[derive(Default)]
+struct Pending(Option<Box<CabinetJob>>);
+
+impl Clone for Pending {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Pending").field(&self.0.is_some()).finish()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Form {
+    pending: Pending,
     pub(crate) tool: Tool,
     title: &'static str,
     icon: &'static str,
@@ -491,6 +619,7 @@ impl Form {
             orientation: 0,
             error: String::new(),
             cabinet: CabinetOptions::default(),
+            pending: Pending::default(),
         }
     }
     fn fields(&mut self, ui: &mut egui::Ui) {
@@ -516,7 +645,8 @@ impl Form {
                     }
                     ui_kit::checkbox(ui, tr("wood.door"), &mut self.door);
                     if self.tool == Cabinet && self.door {
-                        self.cabinet.hinges.fields(ui);
+                        self.cabinet.doors.fields(ui);
+                        self.cabinet.hinges.fields(ui, self.cabinet.doors.pair);
                     }
                 }
                 for (v, key) in self.xyz.iter_mut().zip(["wood.x", "wood.y", "wood.z"]) {
@@ -619,11 +749,23 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         let body_height = (panel.height() - t.form_header_height - t.form_footer_height - t.space_24 * 2.0).max(0.0);
         win = win.cards(panel.width() / t.form_card_width).anchor(egui::Align2::RIGHT_TOP, offset).body_height(body_height);
     }
-    let valid = f.tool != Cabinet || cabinet_commands(app, &f).is_ok();
+    let mut marks = Vec::new();
+    let valid = f.pending.0.is_none() && (f.tool != Cabinet || cabinet_recipe(app, &f, Some(&mut marks)).is_ok());
+    if valid {
+        paint_marks(app, ctx, &marks);
+    }
     let (closed, action) = win.show(ctx, valid, |ui| {
+        if let Some(job) = &f.pending.0 {
+            ui_kit::text(ui, &format!("{}  {}/{}", tr("wood.cabinet_building"), job.next, job.commands.len()), ui_kit::Text::Note("wood_job_progress"));
+            ui.add(egui::ProgressBar::new(job.next as f32 / job.commands.len().max(1) as f32));
+            return;
+        }
         if f.tool == Cabinet {
             f.fields(ui);
-            if let Err(e) = cabinet_commands(app, &f) {
+            if f.cabinet.system32 || (f.door && f.cabinet.hinges.enabled) {
+                ui_kit::text(ui, tr("wood.drill_preview"), ui_kit::Text::Note("wood_drill_preview"));
+            }
+            if let Err(e) = cabinet_recipe(app, &f, Some(&mut Vec::new())) {
                 ui_kit::text(ui, &e, ui_kit::Text::Report("cabinet_invalid", true));
             } else if let Some(e) = &app.preview.error {
                 ui_kit::text(ui, e, ui_kit::Text::Report("cabinet_preview_error", true));
@@ -680,7 +822,26 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if f.tool == Cabinet {
         refit_cabinet_preview(app, ctx, &mut f);
     }
-    if action == ui_kit::Action::Ok && !list {
+    if let Some(job) = f.pending.0.take() {
+        match (*job).advance(app) {
+            Ok(Some(job)) => f.pending.0 = Some(Box::new(job)),
+            Ok(None) => {
+                app.preview.reset();
+                return;
+            }
+            Err(e) => f.error = e,
+        }
+        ctx.request_repaint();
+    } else if action == ui_kit::Action::Ok && f.tool == Cabinet && (f.cabinet.system32 || (f.door && f.cabinet.hinges.enabled)) {
+        match CabinetJob::new(app, &f) {
+            Ok(job) => {
+                f.error.clear();
+                f.pending.0 = Some(Box::new(job));
+                ctx.request_repaint();
+            }
+            Err(e) => f.error = e,
+        }
+    } else if action == ui_kit::Action::Ok && !list {
         match apply(app, &f) {
             Ok(()) => {
                 if f.tool == Cabinet {
@@ -1071,7 +1232,19 @@ impl HingeOptions {
     }
 }
 
+struct DrillMark {
+    point: Vec3,
+    diameter: f64,
+    door: bool,
+}
+
 fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
+    cabinet_recipe(app, f, None)
+}
+
+/// With a marker sink, produce just the boards and exact bore positions. On WebAssembly
+/// preview runs synchronously, so it must never replay a grid of boolean cuts.
+fn cabinet_recipe(app: &SolveApp, f: &Form, mut marks: Option<&mut Vec<DrillMark>>) -> Result<Batch, String> {
     let mut batch = Vec::new();
     let opt = &f.cabinet;
     let name = f.name.trim();
@@ -1207,17 +1380,31 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
     let mount_levels: Vec<Dim> = hinge_centres.iter().flat_map(|c| {
         [-16.0, 16.0].map(|dz| inner_z.plus(c).plus(&Dim::constant(dz)))
     }).collect();
+    let pair = f.door && opt.doors.pair;
+    let hinge_sides = [pair || opt.hinges.side == 0, pair || opt.hinges.side == 1];
     if f.door {
-        let facade = label("wood.facade");
-        let door_height = h.minus(&ph);
-        cabinet_board(&mut batch, &facade, [&x, &y.minus(&door), &base_z], [&w, &door, &door_height])?;
-        if opt.hinges.enabled {
-            for bore in opt.hinges.bores(&w, &door_height, &door, &hinge_centres, &bottom)? {
-                // The rear/inside face of the door is at y; the tool starts just outside
-                // that face and cuts toward the visible front, leaving a blind recess.
-                let xx = x.plus(&bore.x);
+        let layout = opt.doors.layout(&x, &base_z, &w, &h.minus(&ph))?;
+        let relative_bottom = bottom.minus(&layout.lower_trim);
+        for leaf in 0..if pair { 2 } else { 1 } {
+            let mut hinges = opt.hinges.clone();
+            let mut facade = label("wood.facade");
+            if pair {
+                hinges.side = leaf;
+                facade = format!("{facade} · {}", tr(if leaf == 0 { "wood.left" } else { "wood.right" }));
+            }
+            let at = if leaf == 0 { layout.x.clone() } else { layout.x.plus(&layout.width).plus(&layout.gap) };
+            cabinet_board(&mut batch, &facade, [&at, &y.minus(&door), &layout.z], [&layout.width, &door, &layout.height])?;
+            if !hinges.enabled {
+                continue;
+            }
+            for bore in hinges.bores(&layout.width, &layout.height, &door, &hinge_centres, &relative_bottom)? {
+                let xx = at.plus(&bore.x);
+                let zz = layout.z.plus(&bore.z);
+                if let Some(out) = marks.as_deref_mut() {
+                    out.push(DrillMark { point: Vec3::new(xx.v, y.v, zz.v), diameter: bore.diameter, door: true });
+                    continue;
+                }
                 let yy = y.plus(&Dim::constant(0.01));
-                let zz = base_z.plus(&bore.z);
                 batch.push((
                     "solid.cylinder".into(),
                     json!({
@@ -1229,11 +1416,14 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
             }
         }
     }
-    let hinge_panel = if opt.hinges.side == 0 { label("wood.left") } else { label("wood.right") };
-    if !mount_levels.is_empty() {
+    let hinge_panels = [label("wood.left"), label("wood.right")];
+    for (side, hinge_panel) in hinge_panels.iter().enumerate() {
+        if mount_levels.is_empty() || !hinge_sides[side] {
+            continue;
+        }
         let setback = number(&opt.grid.front, 3.0, clear_d.v - 3.0)?;
         let drilling = number(&opt.hole_depth, 1.0, 200.0)?;
-        let (base, dir, t) = if opt.hinges.side == 0 {
+        let (base, dir, t) = if side == 0 {
             (inner_x.plus(&Dim::constant(0.01)), [-1., 0., 0.], &l)
         } else {
             (right_x.minus(&Dim::constant(0.01)), [1., 0., 0.], &r)
@@ -1244,6 +1434,11 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
         }
         let yy = y.plus(&Dim::constant(setback));
         for (i, zz) in mount_levels.iter().enumerate() {
+            if let Some(out) = marks.as_deref_mut() {
+                let px = if side == 0 { inner_x.v } else { right_x.v };
+                out.push(DrillMark { point: Vec3::new(px, yy.v, zz.v), diameter: 5.0, door: false });
+                continue;
+            }
             batch.push((
                 "solid.cylinder".into(),
                 json!({
@@ -1261,7 +1456,7 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
         let (first_z, count) = opt.grid.levels(&z, &inner_z, &clear_h)?;
         let groups = grid_row_groups(&rows, pitch, opt.grid.double_front, opt.grid.double_rear)?;
         let faces = 2 + 2 * nd;
-        if count * rows.len() * faces + mount_levels.len() > 384 {
+        if count * rows.len() * faces + mount_levels.len() * if pair { 2 } else { 1 } > 384 {
             return Err(tr("wood.hole_limit").into());
         }
         for (n, xx, t, left_face, right_face) in panels {
@@ -1279,7 +1474,21 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
                 // The front row of the hinged side gives priority to the exact mounting
                 // plate holes. Split it into regular runs so duplicate/overlapping bores
                 // are never generated, even when the useful height is not a multiple of 32.
-                if n == hinge_panel && !mount_levels.is_empty() {
+                let has_plate = !mount_levels.is_empty() && hinge_panels.iter().zip(hinge_sides).any(|(name, on)| on && name == &n);
+                if let Some(out) = marks.as_deref_mut() {
+                    let px = if face == 0 { xx.v } else { xx.v + t.v };
+                    for (i, row) in rows.iter().enumerate() {
+                        let excluded: &[Dim] = if has_plate && i == 0 { &mount_levels } else { &[] };
+                        for (start, length) in grid_runs(&first_z, count, pitch, excluded) {
+                            for index in 0..length {
+                                let point = Vec3::new(px, y.v + row.v, start.v + index as f64 * pitch);
+                                out.push(DrillMark { point, diameter: 5.0, door: false });
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if has_plate {
                     let front = rows.first().ok_or_else(|| tr("wood.grid_geometry_error").to_owned())?;
                     for (i, row) in rows.iter().enumerate() {
                         let excluded: &[Dim] = if (row.v - front.v).abs() < 1e-8 { &mount_levels } else { &[] };
@@ -1304,10 +1513,37 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
     Ok(batch)
 }
 
-/// The same recipe is evaluated on a scratch session by the ordinary preview engine.
+/// Only the boards go through the live modelling engine. Bore markers follow the camera.
+fn paint_marks(app: &SolveApp, ctx: &egui::Context, marks: &[DrillMark]) {
+    if marks.is_empty() || !app.preview.active || app.preview.busy || app.preview.rolled_back || app.preview.error.is_some() {
+        return;
+    }
+    let (Some(rect), Some(layout)) = (app.viewport.rect, app.viewport.layout.as_ref()) else { return };
+    let proj = crate::viewport::projection(app, rect);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("wood_bore_overlay"))).with_clip_rect(layout.drawable);
+    let t = Tokens::get();
+    for mark in marks {
+        let Some(p) = proj.to_screen(mark.point).filter(|p| p.is_finite() && layout.drawable.contains(*p)) else { continue };
+        let r = mark.diameter / 2.0;
+        let dx = if mark.door { Vec3::new(r, 0.0, 0.0) } else { Vec3::new(0.0, r, 0.0) };
+        let dz = Vec3::new(0.0, 0.0, r);
+        let mut points = Vec::with_capacity(16);
+        for i in 0..16 {
+            let angle = std::f64::consts::TAU * f64::from(i) / 16.0;
+            let q = mark.point + dx * angle.cos() + dz * angle.sin();
+            if let Some(v) = proj.to_screen(q).filter(|v| v.is_finite()) {
+                points.push(v);
+            }
+        }
+        if points.len() == 16 {
+            painter.add(egui::Shape::closed_line(points, egui::Stroke::new(1.25, t.accent)));
+        }
+    }
+}
+
 pub(crate) fn preview_commands(app: &SolveApp) -> Option<Result<Batch, String>> {
     let f = app.ui.wood_form.as_ref()?;
-    (f.tool == Cabinet && ready(app) && app.ui.woodworking && app.ui.tab == "wood.furniture").then(|| cabinet_commands(app, f))
+    (f.tool == Cabinet && ready(app) && app.ui.woodworking && app.ui.tab == "wood.furniture").then(|| cabinet_recipe(app, f, Some(&mut Vec::new())))
 }
 
 #[derive(Clone)]
@@ -1754,6 +1990,112 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn cabinet_mini_hinge_pair_keeps_side_and_door_centres_aligned() {
+        let (app, mut f) = cabinet_form();
+        f.door = true;
+        f.cabinet.doors = DoorOptions {
+            pair: true, left: "1".into(), right: "3".into(), top: "4".into(), bottom: "6".into(), gap: "2".into(),
+        };
+        f.cabinet.hinges.enabled = true;
+        f.cabinet.hinges.choose_pattern(3);
+        assert_eq!(f.cabinet.hinges.screw_pattern().unwrap(), (38.0, 7.5));
+        let mut marks = Vec::new();
+        let boards = cabinet_recipe(&app, &f, Some(&mut marks)).unwrap();
+        let preview = app.session.preview(&boards).unwrap();
+        for (key, left, right) in [("wood.left", 1.0, 298.0), ("wood.right", 300.0, 597.0)] {
+            let name = format!("{} · {} · {}", f.name, tr("wood.facade"), tr(key));
+            let bounds = preview.after.body(&name).unwrap().mesh_bounds();
+            assert!((bounds.min.x - left).abs() < 1e-6 && (bounds.max.x - right).abs() < 1e-6);
+            assert!((bounds.min.z - 6.0).abs() < 1e-6 && (bounds.max.z - 716.0).abs() < 1e-6);
+        }
+        let cups: Vec<_> = marks.iter().filter(|p| p.diameter == 26.0).map(|p| (p.point.x, p.point.z)).collect();
+        assert_eq!(cups, vec![(21.0, 130.0), (21.0, 590.0), (577.0, 130.0), (577.0, 590.0)]);
+        assert_eq!(marks.iter().filter(|p| !p.door).count(), 8);
+        for x in [13.5, 584.5] {
+            for z in [111.0, 149.0, 571.0, 609.0] {
+                assert!(marks.iter().any(|m| m.diameter == 3.2 && m.point.x == x && m.point.z == z));
+            }
+        }
+        let full = cabinet_commands(&app, &f).unwrap();
+        assert_eq!(full.iter().filter(|(id, _)| id == "solid.cylinder").count(), 20);
+        f.cabinet.hinges.choose_pattern(0);
+        assert_eq!(f.cabinet.hinges.cup_diameter, "35");
+        assert_eq!(f.cabinet.hinges.cup_edge, "22.5");
+    }
+
+    #[test]
+    fn cabinet_preview_never_cuts_grid_or_leaves_partial_work() {
+        let (mut app, mut f) = cabinet_form();
+        f.cabinet.system32 = true;
+        for (front, rear, rows) in [(false, false, 2), (true, false, 3), (false, true, 3), (true, true, 4)] {
+            f.cabinet.grid.double_front = front;
+            f.cabinet.grid.double_rear = rear;
+            let mut marks = Vec::new();
+            let preview = cabinet_recipe(&app, &f, Some(&mut marks)).unwrap();
+            assert_eq!(marks.len(), 19 * 2 * rows);
+            assert!(preview.iter().all(|(id, _)| id == "solid.box" || id == "parameters.change"));
+            let full = cabinet_commands(&app, &f).unwrap();
+            assert!(full.iter().any(|(id, _)| id == "solid.pattern.rectangular"));
+        }
+        let original = app.session.doc.clone();
+        let job = CabinetJob::new(&app, &f).unwrap();
+        drop(job.advance(&mut app).unwrap());
+        assert!(std::sync::Arc::ptr_eq(&original, &app.session.doc));
+        assert!(app.session.model.state().bodies.is_empty());
+    }
+
+    #[test]
+    fn cabinet_double_rows_apply_atomically_and_undo_together() {
+        let (mut app, mut f) = cabinet_form();
+        f.cabinet.system32 = true;
+        f.cabinet.grid.double_front = true;
+        f.cabinet.grid.double_rear = true;
+        let mut job = CabinetJob::new(&app, &f).unwrap();
+        let initial = app.session.doc.clone();
+        let steps = job.commands.len();
+        for index in 0..steps {
+            assert!(std::sync::Arc::ptr_eq(&initial, &app.session.doc));
+            match job.advance(&mut app).unwrap() {
+                Some(next) => job = next,
+                None => {
+                    assert_eq!(index + 1, steps);
+                    break;
+                }
+            }
+        }
+        let state = app.session.model.state();
+        assert_eq!(state.bodies.len(), 6);
+        for key in ["wood.left", "wood.right"] {
+            let side = state.body(&format!("{} · {}", f.name, tr(key))).unwrap();
+            let loss = 18.0 * 400.0 * 702.0 - side.measure().unwrap().volume;
+            let expected = 76.0 * std::f64::consts::PI * 2.5_f64.powi(2) * 12.0;
+            assert!((loss - expected).abs() < expected * 0.002, "{loss}");
+        }
+        assert_eq!(app.session.undo.len(), 1);
+    }
+
+    #[test]
+    fn cabinet_rejects_bad_door_clearances_and_excessive_grids() {
+        let (app, mut f) = cabinet_form();
+        f.door = true;
+        f.cabinet.doors.pair = true;
+        for raw in ["-0.1", "600", "NaN", "inf", "1e90", ""] {
+            f.cabinet.doors.gap = raw.into();
+            assert!(cabinet_commands(&app, &f).is_err());
+        }
+        f.cabinet.doors.gap = "2".into();
+        f.cabinet.doors.bottom = "720".into();
+        assert!(cabinet_commands(&app, &f).is_err());
+        f.cabinet.doors.bottom = "120".into();
+        f.cabinet.hinges.enabled = true;
+        assert!(cabinet_commands(&app, &f).is_err());
+        f.door = false;
+        f.cabinet.system32 = true;
+        f.size[2] = "20000".into();
+        assert!(cabinet_recipe(&app, &f, Some(&mut Vec::new())).is_err());
+    }
 
     #[test]
     fn cabinet_double_rows_cut_each_requested_row() {

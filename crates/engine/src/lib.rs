@@ -355,6 +355,32 @@ struct ComputedCommand {
 }
 
 impl ComputedCommands {
+    /// Continue a scratch transaction in bounded chunks, yielding to the Web UI between them.
+    /// Consuming the transaction ensures a failed chunk cannot leave a committable prefix.
+    pub fn extend_commands(mut self, commands: &[(String, Value)]) -> Result<Self> {
+        let computed = &mut self.computed;
+        let steps = &mut self.steps;
+        for (id, params) in commands {
+            let before = computed.doc.clone();
+            let active_sketch = computed.active_sketch;
+            let pending_moves = computed.pending_moves.clone();
+            let reply = computed.execute(id, params)?;
+            let changed = !Arc::ptr_eq(&before, &computed.doc)
+                || active_sketch != computed.active_sketch
+                || pending_moves != computed.pending_moves
+                || id.starts_with("select.");
+            steps.push(ComputedCommand { id: id.clone(), params: params.clone(), before, after: computed.doc.clone(), changed, reply });
+        }
+        // What the source was primed with stays out of the session that is adopted (#6901).
+        computed.unprime();
+        Ok(self)
+    }
+
+    /// Reject oversized undo groups before running their geometry.
+    pub fn fits_undo_group(count: usize) -> bool {
+        count <= MAX_UNDO
+    }
+
     /// Group a bounded sequence of modelling commands into one undo step.
     pub fn group_undo(&mut self) -> Result<()> {
         if self.steps.len() > MAX_UNDO {
@@ -1583,20 +1609,7 @@ impl Session {
             let changed = !Arc::ptr_eq(&before, &computed.doc);
             steps.push(ComputedCommand { id: "timeline.roll_to".into(), params, before, after: computed.doc.clone(), changed, reply });
         }
-        for (id, params) in commands {
-            let before = computed.doc.clone();
-            let active_sketch = computed.active_sketch;
-            let pending_moves = computed.pending_moves.clone();
-            let reply = computed.execute(id, params)?;
-            let changed = !Arc::ptr_eq(&before, &computed.doc)
-                || active_sketch != computed.active_sketch
-                || pending_moves != computed.pending_moves
-                || id.starts_with("select.");
-            steps.push(ComputedCommand { id: id.clone(), params: params.clone(), before, after: computed.doc.clone(), changed, reply });
-        }
-        // What the source was primed with stays out of the session that is adopted (#6901).
-        computed.unprime();
-        Ok(ComputedCommands { source: self, computed, steps, editor_original })
+        ComputedCommands { source: self, computed, steps, editor_original }.extend_commands(commands)
     }
 
     /// Adopt evaluated commands only if their document and authoring context are still current.
