@@ -172,7 +172,7 @@ struct CabinetOptions {
     plinth_recess: String,
     system32: bool,
     hole_depth: String,
-    framed: bool,
+    framed: Option<(u64, Rect)>,
 }
 impl Default for CabinetOptions {
     fn default() -> Self {
@@ -194,7 +194,7 @@ impl Default for CabinetOptions {
             plinth_recess: "50".into(),
             system32: false,
             hole_depth: "12".into(),
-            framed: false,
+            framed: None,
         }
     }
 }
@@ -202,7 +202,7 @@ fn quantity(raw: &str) -> Result<usize, String> {
     raw.trim().parse::<usize>().ok().filter(|n| *n <= 12).ok_or_else(|| tr("wood.invalid").into())
 }
 impl CabinetOptions {
-    fn fields(&mut self, ui: &mut egui::Ui, shelves: &str) {
+    fn fields(&mut self, ui: &mut egui::Ui, shelves: &str, common_thickness: &mut String) {
         let ns = quantity(shelves).unwrap_or(0);
         ui_kit::text_row(ui, tr("wood.dividers"), &mut self.dividers, "0 – 12");
         let nd = quantity(&self.dividers).unwrap_or(0);
@@ -212,7 +212,8 @@ impl CabinetOptions {
             ui_kit::choice_row(ui, tr("wood.bottom"), "wood_bottom_mount", &mut self.bottom, &modes);
             ui_kit::choice_row(ui, tr("wood.back"), "wood_back_mount", &mut self.back, &modes);
         });
-        ui_kit::section(ui, "wood_thicknesses", tr("wood.thicknesses"), false, |ui| {
+        ui_kit::section(ui, "wood_thicknesses", tr("wood.thicknesses"), true, |ui| {
+            ui_kit::text_row(ui, tr("wood.common_thickness"), common_thickness, "mm");
             ui_kit::checkbox(ui, tr("wood.individual"), &mut self.individual);
             if self.individual {
                 ui_kit::text(ui, tr("wood.thickness_hint"), ui_kit::Text::Note("wood_thickness_hint"));
@@ -339,10 +340,12 @@ impl Form {
                 if self.tool == Panel {
                     ui_kit::choice_row(ui, tr("wood.plane"), "wood_plane", &mut self.orientation, &["XY", "XZ", "YZ"]);
                 } else {
-                    input(ui, "wood.thick", &mut self.thick);
+                    if self.tool != Cabinet {
+                        input(ui, "wood.thick", &mut self.thick);
+                    }
                     ui_kit::text_row(ui, tr("wood.shelves"), &mut self.shelves, "0 – 12");
                     if self.tool == Cabinet {
-                        self.cabinet.fields(ui, &self.shelves);
+                        self.cabinet.fields(ui, &self.shelves, &mut self.thick);
                     }
                     ui_kit::checkbox(ui, tr("wood.door"), &mut self.door);
                 }
@@ -372,7 +375,59 @@ impl Form {
     }
 }
 
+/// The cabinet's specialised two-column workspace is active only while its form is open.
+pub(crate) fn cabinet_active(app: &SolveApp) -> bool {
+    app.ui.wood_form.as_ref().is_some_and(|f| f.tool == Cabinet)
+        && ready(app)
+        && app.ui.woodworking
+        && app.ui.tab == "wood.furniture"
+}
+
+/// Shared placement for the parameter window and the right-hand space reserved by the camera.
+fn cabinet_window_rect(app: &SolveApp, ctx: &egui::Context) -> Rect {
+    let t = Tokens::get();
+    let screen = ctx.content_rect();
+    let viewport = app.viewport.rect.unwrap_or(screen);
+    let top = app
+        .shell
+        .cards
+        .iter()
+        .filter(|r| r.is_finite() && r.is_positive())
+        .fold(viewport.top(), |top, r| top.max(r.bottom()))
+        .max(screen.top());
+    let gap = t.space_8;
+    let width = (t.form_card_width * 1.5).min((screen.width() * 0.45 - gap).max(0.0));
+    Rect::from_min_max(pos2(screen.right() - gap - width, top + gap), pos2(screen.right() - gap, screen.bottom() - gap))
+}
+
+pub(crate) fn cabinet_panel_rect(app: &SolveApp, ctx: &egui::Context) -> Option<Rect> {
+    if !cabinet_active(app) {
+        return None;
+    }
+    let rect = cabinet_window_rect(app, ctx);
+    (rect.is_finite() && rect.is_positive()).then_some(rect)
+}
+
+/// Fit once for each completed preview or changed drawable area, not on every frame.
+/// This keeps manual orbit and zoom usable until another dimension is changed.
+fn refit_cabinet_preview(app: &mut SolveApp, ctx: &egui::Context, form: &mut Form) {
+    if !app.preview.active || app.preview.busy || app.preview.rolled_back || app.preview.error.is_some() || app.preview.bounds.is_empty() {
+        return;
+    }
+    let Some(drawable) = app.viewport.layout.as_ref().map(|layout| layout.drawable).filter(|r| r.is_finite() && r.is_positive()) else {
+        return;
+    };
+    let signature = (app.preview.key, drawable);
+    if form.cabinet.framed != Some(signature) {
+        // Unlike the document's ordinary Fit, the preview already includes every generated panel.
+        app.fit_bounds(app.preview.bounds);
+        form.cabinet.framed = Some(signature);
+        ctx.request_repaint();
+    }
+}
+
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    let cabinet_panel = cabinet_panel_rect(app, ctx);
     let Some(mut f) = app.ui.wood_form.take() else { return };
     if !ready(app)
         || !app.ui.woodworking
@@ -387,6 +442,12 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let mut win = ui_kit::Window::new(egui::Id::new(f.title), f.icon, tr(f.title)).fields();
     if list {
         win = win.actions("", tr("wood.close"), None);
+    } else if let Some(panel) = cabinet_panel {
+        let t = Tokens::get();
+        let screen = ctx.content_rect();
+        let offset = vec2(panel.right() - screen.right(), panel.top() - screen.top());
+        let body_height = (panel.height() - t.form_header_height - t.form_footer_height - t.space_24 * 2.0).max(0.0);
+        win = win.cards(panel.width() / t.form_card_width).anchor(egui::Align2::RIGHT_TOP, offset).body_height(body_height);
     }
     let valid = f.tool != Cabinet || cabinet_commands(app, &f).is_ok();
     let (closed, action) = win.show(ctx, valid, |ui| {
@@ -446,9 +507,8 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         }
         return;
     }
-    if f.tool == Cabinet && !f.cabinet.framed && !app.preview.bounds.is_empty() {
-        app.fit_view();
-        f.cabinet.framed = true;
+    if f.tool == Cabinet {
+        refit_cabinet_preview(app, ctx, &mut f);
     }
     if action == ui_kit::Action::Ok && !list {
         match apply(app, &f) {
@@ -1039,6 +1099,64 @@ mod tests {
         }
         assert!(std::sync::Arc::ptr_eq(&before, &app.session.doc));
         assert!(app.session.model.state().bodies.is_empty());
+    }
+
+    #[test]
+    fn cabinet_common_thickness_applies_to_every_board() {
+        let (app, mut form) = cabinet_form();
+        form.thick = "22".into();
+        form.door = true;
+        form.cabinet.dividers = "1".into();
+        form.cabinet.plinth = 1;
+        // An inactive individual override must not change the common thickness.
+        form.cabinet.thickness[0] = "16".into();
+        let preview = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap();
+        assert_eq!(preview.after.bodies.len(), 11);
+        for body in &preview.after.bodies {
+            let size = body.mesh_bounds().size();
+            assert!((size.x.min(size.y).min(size.z) - 22.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn cabinet_preview_fit_uses_all_bounds_and_refits_on_change() {
+        use solidcraft_engine::geom::Vec3;
+        let (mut app, mut form) = cabinet_form();
+        let ctx = egui::Context::default();
+        let viewport = Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 800.0));
+        let left = Rect::from_min_max(viewport.min, pos2(800.0, viewport.bottom()));
+        let right = Rect::from_min_max(pos2(left.right(), viewport.top()), viewport.max);
+        app.viewport.layout = Some(crate::viewport_layout::Layout::with_content(
+            viewport,
+            left,
+            &[right],
+            1.0,
+            app.preferences.navigator_style,
+            egui::Vec2::ZERO,
+            Rect::NOTHING,
+        ));
+        app.preview.active = true;
+        for (key, max) in [(1, Vec3::new(600.0, 400.0, 720.0)), (2, Vec3::new(1200.0, 500.0, 1800.0))] {
+            app.preview.key = key;
+            app.preview.bounds = Aabb3 { min: Vec3::ZERO, max };
+            refit_cabinet_preview(&mut app, &ctx, &mut form);
+            let layout = app.viewport.layout.as_ref().unwrap();
+            let projection = crate::viewport::projection(&app, viewport);
+            for x in [0.0, max.x] {
+                for y in [0.0, max.y] {
+                    for z in [0.0, max.z] {
+                        let corner = projection.to_screen(Vec3::new(x, y, z)).unwrap();
+                        assert!(layout.drawable.contains(corner));
+                        assert!(!right.contains(corner));
+                    }
+                }
+            }
+            // An unchanged result must not undo the user's manual camera movement.
+            app.cam.pan(13.0, -19.0, 500.0);
+            let manual = app.cam;
+            refit_cabinet_preview(&mut app, &ctx, &mut form);
+            assert_eq!(app.cam, manual);
+        }
     }
 
     #[test]

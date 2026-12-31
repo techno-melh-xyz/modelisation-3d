@@ -898,6 +898,7 @@ pub struct Window<'a> {
     closeable: bool,
     width: f32,
     body_padding: bool,
+    body_height: Option<f32>,
     page_rows: f32,
     page_padding: egui::Margin,
     page_chrome: bool,
@@ -922,6 +923,7 @@ impl<'a> Window<'a> {
             closeable: true,
             width: Tokens::get().form_card_width * 1.5,
             body_padding: true,
+            body_height: None,
             page_rows: 16.0,
             page_padding: egui::Margin::same(Tokens::get().space_16 as i8),
             page_chrome: false,
@@ -974,6 +976,14 @@ impl<'a> Window<'a> {
     pub fn cards(mut self, cards: f32) -> Self {
         if cards.is_finite() && cards > 0.0 {
             self.width = Tokens::get().form_card_width * cards.min(16.0);
+        }
+        self
+    }
+
+    /// Cap the scrolling body so an anchored window stays within its reserved area.
+    pub(crate) fn body_height(mut self, height: f32) -> Self {
+        if height.is_finite() {
+            self.body_height = Some(height.max(0.0));
         }
         self
     }
@@ -1038,7 +1048,7 @@ impl<'a> Window<'a> {
                         (dimension(ui.ctx().content_rect().height()) - t.form_header_height - t.form_footer_height - t.space_24 * 2.0).max(0.0);
                     egui::ScrollArea::vertical()
                         .id_salt("window_body")
-                        .max_height(height)
+                        .max_height(self.body_height.map_or(height, |limit| height.min(limit)))
                         .min_scrolled_height(0.0)
                         .auto_shrink([false, true])
                         .show(ui, body);

@@ -508,7 +508,10 @@ pub fn view_bounds(app: &SolveApp) -> solidcraft_engine::geom::Aabb3 {
     if crate::open_meshing::framing(app) {
         return solidcraft_engine::view::unmeshed_bounds(&app.session);
     }
-    let own = solidcraft_engine::view::bounds(&app.session);
+    let mut own = solidcraft_engine::view::bounds(&app.session);
+    if crate::woodworking::cabinet_active(app) && app.preview.active && !app.preview.rolled_back && !app.preview.bounds.is_empty() {
+        own = own.union(&app.preview.bounds);
+    }
     crate::edit_in_place::bounds(app).map_or(own, |context| if own.is_empty() { context } else { own.union(&context) })
 }
 
@@ -6007,7 +6010,7 @@ pub(crate) fn scene_palette(dark: bool, mode: crate::theme::ColorVision) -> soli
 
 pub(crate) fn refresh_layout(app: &mut SolveApp, ctx: &egui::Context) {
     if let Some(rect) = app.viewport.rect {
-        let docks = crate::shell::fit_rects(app);
+        let mut docks = crate::shell::fit_rects(app);
         let mut content = crate::shell::content_rect(app, rect);
         if crate::render_ui::focused(app) {
             // Focus releases dock reservations while keeping controls below the stage bar.
@@ -6042,7 +6045,16 @@ pub(crate) fn refresh_layout(app: &mut SolveApp, ctx: &egui::Context) {
                 crate::viewport_layout::Layout::product(rect, content, &docks, ctx.pixels_per_point(), style, corner, navigation)
             }
         } else {
-            let content = if app.ui.layout == crate::shell::LayoutMode::Docked { rect } else { content };
+            let mut content = if app.ui.layout == crate::shell::LayoutMode::Docked { rect } else { content };
+            // The cabinet is a two-column tool: reserve the whole right strip, even when
+            // the parameter window is short, so Fit never places the cabinet underneath it.
+            if let Some(panel) = crate::woodworking::cabinet_panel_rect(app, ctx) {
+                let edge = (panel.left() - Tokens::get().space_8).clamp(rect.left(), rect.right());
+                if edge > content.left() && edge < rect.right() {
+                    docks.insert(0, Rect::from_min_max(pos2(edge, rect.top()), rect.max));
+                    content.max.x = content.right().min(edge);
+                }
+            }
             let navigation = if app.ui.show_navigation_bar { crate::navigation_bar_view::measured(app, ctx, content).rect } else { Rect::NOTHING };
             crate::viewport_layout::Layout::with_content(rect, content, &docks, ctx.pixels_per_point(), style, corner, navigation)
         });
