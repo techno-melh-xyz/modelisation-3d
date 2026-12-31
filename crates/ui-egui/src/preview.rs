@@ -349,9 +349,17 @@ fn stream_key(cmds: &[(String, Value)], revision: u64, colors: Colors) -> Option
 /// Keep the preview in step with the open dialog: start a computation when its inputs changed,
 /// take finished results. Called once per frame.
 pub fn update(app: &mut SolveApp, ctx: &egui::Context) {
+    let wood = crate::woodworking::preview_commands(app);
     let cmds = match app.dialog.as_ref().filter(|d| d.previews() && d.preview_enabled).map(|d| crate::dialogs::preview_commands(app, d)) {
         Some(Ok(c)) if !c.is_empty() => c,
         _ if crate::sketch_attachment_ui::commands(app).is_some() => crate::sketch_attachment_ui::commands(app).unwrap_or_default(),
+        _ if wood.is_some() => match wood {
+            Some(Ok(c)) => c,
+            _ => {
+                app.preview.clear();
+                return;
+            }
+        },
         // A parameter being edited in Change Parameters.
         _ if app.params.as_ref().and_then(|p| p.preview_commands()).is_some() => {
             app.params.as_ref().and_then(|p| p.preview_commands()).unwrap_or_default()
@@ -607,6 +615,13 @@ fn build_tool(before: &ModelState, after: &ModelState, c: Colors, op: &str) -> B
 /// The same commands making a new body instead of joining, cutting or intersecting, and the
 /// operation they had.
 fn as_new_body(cmds: &[(String, Value)]) -> Option<(Vec<(String, Value)>, String)> {
+    // Furniture recipes contain complete named bodies followed by their drillings.
+    // Show the resulting cabinet, not a second set of loose cutting tools.
+    if cmds.first().is_some_and(|(id, params)| id == "parameters.change" && params["name"].as_str().is_some_and(|name| name.starts_with('M')))
+        && cmds.iter().any(|(id, params)| id == "solid.box" && params["operation"].as_str() == Some("new"))
+    {
+        return None;
+    }
     let mut out = cmds.to_vec();
     let mut changed: Option<String> = None;
     for (command, p) in &mut out {

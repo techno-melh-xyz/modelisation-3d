@@ -137,6 +137,9 @@ pub(crate) fn ribbon(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, labels: 
         });
     });
     if let Some((tool, key, icon)) = clicked {
+        if tool == Cabinet || app.ui.wood_form.as_ref().is_some_and(|form| form.tool == Cabinet) {
+            app.preview.reset();
+        }
         app.ui.wood_form = None;
         match tool {
             Native(id) => {
@@ -147,6 +150,136 @@ pub(crate) fn ribbon(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, labels: 
                 app.ui.wood_form = Some(Form::new(app, tool, key, icon));
             }
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CabinetOptions {
+    top: usize,
+    bottom: usize,
+    back: usize,
+    individual: bool,
+    thickness: [String; 7],
+    shelf_thickness: Vec<String>,
+    divider_thickness: Vec<String>,
+    dividers: String,
+    shelf_manual: bool,
+    divider_manual: bool,
+    shelf_positions: Vec<String>,
+    divider_positions: Vec<String>,
+    plinth: usize,
+    plinth_height: String,
+    plinth_recess: String,
+    system32: bool,
+    hole_depth: String,
+    framed: bool,
+}
+impl Default for CabinetOptions {
+    fn default() -> Self {
+        Self {
+            top: 0,
+            bottom: 1,
+            back: 1,
+            individual: false,
+            thickness: std::array::from_fn(|_| String::new()),
+            shelf_thickness: vec![String::new(); 12 * 13],
+            divider_thickness: vec![String::new(); 12],
+            dividers: "0".into(),
+            shelf_manual: false,
+            divider_manual: false,
+            shelf_positions: vec![String::new(); 12 * 13],
+            divider_positions: vec![String::new(); 12],
+            plinth: 0,
+            plinth_height: "80".into(),
+            plinth_recess: "50".into(),
+            system32: false,
+            hole_depth: "12".into(),
+            framed: false,
+        }
+    }
+}
+fn quantity(raw: &str) -> Result<usize, String> {
+    raw.trim().parse::<usize>().ok().filter(|n| *n <= 12).ok_or_else(|| tr("wood.invalid").into())
+}
+impl CabinetOptions {
+    fn fields(&mut self, ui: &mut egui::Ui, shelves: &str) {
+        let ns = quantity(shelves).unwrap_or(0);
+        ui_kit::text_row(ui, tr("wood.dividers"), &mut self.dividers, "0 – 12");
+        let nd = quantity(&self.dividers).unwrap_or(0);
+        ui_kit::section(ui, "wood_mount", tr("wood.mount"), true, |ui| {
+            let modes = [tr("wood.overlay"), tr("wood.inset")];
+            ui_kit::choice_row(ui, tr("wood.top"), "wood_top_mount", &mut self.top, &modes);
+            ui_kit::choice_row(ui, tr("wood.bottom"), "wood_bottom_mount", &mut self.bottom, &modes);
+            ui_kit::choice_row(ui, tr("wood.back"), "wood_back_mount", &mut self.back, &modes);
+        });
+        ui_kit::section(ui, "wood_thicknesses", tr("wood.thicknesses"), false, |ui| {
+            ui_kit::checkbox(ui, tr("wood.individual"), &mut self.individual);
+            if self.individual {
+                ui_kit::text(ui, tr("wood.thickness_hint"), ui_kit::Text::Note("wood_thickness_hint"));
+                for (value, key) in
+                    self.thickness.iter_mut().zip(["wood.left", "wood.right", "wood.top", "wood.bottom", "wood.back", "wood.plinth", "wood.facade"])
+                {
+                    ui_kit::text_row(ui, tr(key), value, "mm");
+                }
+                for bay in 0..=nd {
+                    if nd > 0 {
+                        ui.label(format!("{} {}", tr("wood.bay"), bay + 1));
+                    }
+                    for i in 0..ns {
+                        ui.push_id(("shelf_thickness", bay, i), |ui| {
+                            ui_kit::text_row(ui, &format!("{} {}", tr("wood.shelf"), i + 1), &mut self.shelf_thickness[bay * 12 + i], "mm");
+                        });
+                    }
+                }
+                for i in 0..nd {
+                    ui.push_id(("divider_thickness", i), |ui| {
+                        ui_kit::text_row(ui, &format!("{} {}", tr("wood.divider"), i + 1), &mut self.divider_thickness[i], "mm");
+                    });
+                }
+            }
+        });
+        ui_kit::section(ui, "wood_distribution", tr("wood.distribution"), false, |ui| {
+            ui_kit::checkbox(ui, tr("wood.shelf_manual"), &mut self.shelf_manual);
+            if self.shelf_manual {
+                ui_kit::text(ui, tr("wood.shelf_position_hint"), ui_kit::Text::Note("wood_shelf_position_hint"));
+                for bay in 0..=nd {
+                    if nd > 0 {
+                        ui.label(format!("{} {}", tr("wood.bay"), bay + 1));
+                    }
+                    for i in 0..ns {
+                        ui.push_id(("shelf_position", bay, i), |ui| {
+                            ui_kit::text_row(ui, &format!("{} {}", tr("wood.shelf"), i + 1), &mut self.shelf_positions[bay * 12 + i], "mm");
+                        });
+                    }
+                }
+            }
+            ui_kit::checkbox(ui, tr("wood.divider_manual"), &mut self.divider_manual);
+            if self.divider_manual {
+                ui_kit::text(ui, tr("wood.divider_position_hint"), ui_kit::Text::Note("wood_divider_position_hint"));
+                for i in 0..nd {
+                    ui.push_id(("divider_position", i), |ui| {
+                        ui_kit::text_row(ui, &format!("{} {}", tr("wood.divider"), i + 1), &mut self.divider_positions[i], "mm");
+                    });
+                }
+            }
+        });
+        ui_kit::section(ui, "wood_plinth", tr("wood.plinth"), false, |ui| {
+            ui_kit::choice_row(ui, tr("wood.plinth"), "wood_plinth_mode", &mut self.plinth, &[tr("wood.none"), tr("wood.auto"), tr("wood.custom")]);
+            if self.plinth == 1 {
+                ui_kit::text(ui, tr("wood.plinth_auto_hint"), ui_kit::Text::Note("wood_plinth_auto_hint"));
+            }
+            if self.plinth == 2 {
+                ui_kit::text_row(ui, tr("wood.plinth_height"), &mut self.plinth_height, "mm");
+                ui_kit::text_row(ui, tr("wood.plinth_recess"), &mut self.plinth_recess, "mm");
+            }
+        });
+        ui_kit::section(ui, "wood_system32", tr("wood.system32"), false, |ui| {
+            ui_kit::checkbox(ui, tr("wood.system32_enable"), &mut self.system32);
+            if self.system32 {
+                ui_kit::text(ui, tr("wood.system32_hint"), ui_kit::Text::Note("wood_system32_hint"));
+                ui_kit::text_row(ui, tr("wood.hole_depth"), &mut self.hole_depth, "mm");
+            }
+        });
     }
 }
 
@@ -163,6 +296,7 @@ pub(crate) struct Form {
     door: bool,
     orientation: usize,
     error: String,
+    cabinet: CabinetOptions,
 }
 
 impl Form {
@@ -188,6 +322,7 @@ impl Form {
             door: false,
             orientation: 0,
             error: String::new(),
+            cabinet: CabinetOptions::default(),
         }
     }
     fn fields(&mut self, ui: &mut egui::Ui) {
@@ -206,7 +341,10 @@ impl Form {
                 } else {
                     input(ui, "wood.thick", &mut self.thick);
                     ui_kit::text_row(ui, tr("wood.shelves"), &mut self.shelves, "0 – 12");
-                    ui.checkbox(&mut self.door, tr("wood.door"));
+                    if self.tool == Cabinet {
+                        self.cabinet.fields(ui, &self.shelves);
+                    }
+                    ui_kit::checkbox(ui, tr("wood.door"), &mut self.door);
                 }
                 for (v, key) in self.xyz.iter_mut().zip(["wood.x", "wood.y", "wood.z"]) {
                     input(ui, key, v);
@@ -250,8 +388,18 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if list {
         win = win.actions("", tr("wood.close"), None);
     }
-    let (closed, action) = win.show(ctx, true, |ui| {
-        f.fields(ui);
+    let valid = f.tool != Cabinet || cabinet_commands(app, &f).is_ok();
+    let (closed, action) = win.show(ctx, valid, |ui| {
+        if f.tool == Cabinet {
+            f.fields(ui);
+            if let Err(e) = cabinet_commands(app, &f) {
+                ui_kit::text(ui, &e, ui_kit::Text::Report("cabinet_invalid", true));
+            } else if let Some(e) = &app.preview.error {
+                ui_kit::text(ui, e, ui_kit::Text::Report("cabinet_preview_error", true));
+            }
+        } else {
+            f.fields(ui);
+        }
         if matches!(f.tool, Parts | Dowel | Tenon | Knob | Handle) {
             ui.label(tr("wood.select"));
             let state = app.session.world_state();
@@ -261,7 +409,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
             egui::ScrollArea::vertical().max_height(ui_kit::row_height() * 7.).show(ui, |ui| {
                 for b in &state.bodies {
                     let mut on = check.contains(&b.name);
-                    if ui.checkbox(&mut on, &b.name).changed() {
+                    if ui_kit::checkbox(ui, &b.name, &mut on).changed() {
                         if on {
                             check.push(b.name.clone());
                         } else {
@@ -275,7 +423,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         if f.tool == CutList {
             ui.label(tr("wood.list_note"));
             let report = cut_list(app, &picks);
-            if ui.button(tr("wood.copy")).clicked() {
+            if ui_kit::button(ui, tr("wood.copy"), ui_kit::Button::Normal).clicked() {
                 ctx.copy_text(report.clone());
             }
             egui::ScrollArea::both().max_height(ui_kit::row_height() * 12.).show(ui, |ui| {
@@ -293,11 +441,23 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         }
     }
     if closed || action == ui_kit::Action::Cancel {
+        if f.tool == Cabinet {
+            app.preview.reset();
+        }
         return;
+    }
+    if f.tool == Cabinet && !f.cabinet.framed && !app.preview.bounds.is_empty() {
+        app.fit_view();
+        f.cabinet.framed = true;
     }
     if action == ui_kit::Action::Ok && !list {
         match apply(app, &f) {
-            Ok(()) => return,
+            Ok(()) => {
+                if f.tool == Cabinet {
+                    app.preview.reset();
+                }
+                return;
+            }
             Err(e) => f.error = e,
         }
     }
@@ -403,6 +563,261 @@ fn furniture(app: &SolveApp, f: &Form, batch: &mut Batch) -> Result<(), String> 
         board(batch, &label("wood.facade"), [mm(x), format!("{} - {e}", mm(y)), mm(z)], [width, e, height]);
     }
     Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct Dim {
+    v: f64,
+    e: String,
+}
+impl Dim {
+    fn constant(v: f64) -> Self {
+        Self { v, e: mm(v) }
+    }
+    fn plus(&self, b: &Self) -> Self {
+        Self { v: self.v + b.v, e: format!("({}) + ({})", self.e, b.e) }
+    }
+    fn minus(&self, b: &Self) -> Self {
+        Self { v: self.v - b.v, e: format!("({}) - ({})", self.e, b.e) }
+    }
+    fn div(&self, n: usize) -> Self {
+        Self { v: self.v / n as f64, e: format!("({}) / {n}", self.e) }
+    }
+    fn times(&self, n: usize) -> Self {
+        Self { v: self.v * n as f64, e: format!("({}) * {n}", self.e) }
+    }
+}
+fn dimension(batch: &mut Batch, prefix: &str, suffix: &str, v: f64, name: &str) -> Dim {
+    let key = format!("{prefix}{suffix}");
+    batch.push(("parameters.change".into(), json!({"name":key,"expression":mm(v),"unit":"mm","comment":name})));
+    Dim { v, e: key }
+}
+fn cabinet_board(batch: &mut Batch, name: &str, corner: [&Dim; 3], size: [&Dim; 3]) -> Result<(), String> {
+    if size.iter().any(|d| d.v < 0.1 || !d.v.is_finite()) {
+        return Err(tr("wood.space").into());
+    }
+    board(batch, name, corner.map(|d| d.e.clone()), size.map(|d| d.e.clone()));
+    Ok(())
+}
+/// Compute clear-space distribution, with custom coordinates from the inside face.
+/// A blank custom field remains automatic; all gaps must be positive.
+fn distribute(span: &Dim, thickness: &[Dim], custom: bool, positions: &[String]) -> Result<Vec<Dim>, String> {
+    if positions.len() < thickness.len() {
+        return Err(tr("wood.invalid").into());
+    }
+    let total = thickness.iter().fold(Dim::constant(0.), |sum, t| sum.plus(t));
+    let gap = span.minus(&total).div(thickness.len() + 1);
+    if gap.v <= 0. {
+        return Err(tr("wood.space").into());
+    }
+    let mut used = Dim::constant(0.);
+    let mut previous = 0.;
+    let mut out = Vec::new();
+    for (i, t) in thickness.iter().enumerate() {
+        let start =
+            if custom && !positions[i].trim().is_empty() { Dim::constant(number(&positions[i], 0., span.v)?) } else { used.plus(&gap.times(i + 1)) };
+        if start.v - previous < 0.1 - 0.00001 || span.v - start.v - t.v < 0.1 - 0.00001 {
+            return Err(tr("wood.space").into());
+        }
+        previous = start.v + t.v;
+        out.push(start);
+        used = used.plus(t);
+    }
+    Ok(out)
+}
+
+fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
+    let mut batch = Vec::new();
+    let opt = &f.cabinet;
+    let name = f.name.trim();
+    if name.is_empty() || name.len() > 96 || name.chars().any(char::is_control) {
+        return Err(tr("wood.invalid").into());
+    }
+    let label = |key: &str| format!("{name} · {}", tr(key));
+    let [x, y, z] = f.xyz.each_ref().map(|n| number(n, -100_000., 100_000.));
+    let [x, y, z] = [Dim::constant(x?), Dim::constant(y?), Dim::constant(z?)];
+    let [w, d, h] = f.size.each_ref().map(|n| number(n, 0.1, 20000.));
+    let t = number(&f.thick, 1., 200.)?;
+    let ns = quantity(&f.shelves)?;
+    let nd = quantity(&opt.dividers)?;
+    let prefix = format!("M{}_", app.session.doc.next_id);
+    if app.session.doc.params.iter().any(|p| p.name.starts_with(&prefix)) {
+        return Err(tr("wood.duplicate").into());
+    }
+    let w = dimension(&mut batch, &prefix, "L", w?, name);
+    let d = dimension(&mut batch, &prefix, "P", d?, name);
+    let h = dimension(&mut batch, &prefix, "H", h?, name);
+    let common = dimension(&mut batch, &prefix, "E", t, name);
+    let mut thick = |key: &str, raw: &str| -> Result<Dim, String> {
+        if opt.individual && !raw.trim().is_empty() {
+            Ok(dimension(&mut batch, &prefix, key, number(raw, 1., 200.)?, name))
+        } else {
+            Ok(common.clone())
+        }
+    };
+    let l = thick("EG", &opt.thickness[0])?;
+    let r = thick("ED", &opt.thickness[1])?;
+    let top = thick("EH", &opt.thickness[2])?;
+    let bottom = thick("EB", &opt.thickness[3])?;
+    let back = thick("EF", &opt.thickness[4])?;
+    let pl = if opt.plinth != 0 { thick("ES", &opt.thickness[5])? } else { common.clone() };
+    let door = if f.door { thick("EP", &opt.thickness[6])? } else { common.clone() };
+    let mut shelves = Vec::new();
+    for bay in 0..=nd {
+        shelves.push((0..ns).map(|i| thick(&format!("ET{}_{}", bay + 1, i + 1), &opt.shelf_thickness[bay * 12 + i])).collect::<Result<Vec<_>, _>>()?);
+    }
+    let dividers = (0..nd).map(|i| thick(&format!("EV{}", i + 1), &opt.divider_thickness[i])).collect::<Result<Vec<_>, _>>()?;
+    let (ph, pr) = match opt.plinth {
+        1 => (80., 50.),
+        2 => (number(&opt.plinth_height, 1., h.v)?, number(&opt.plinth_recess, 0., d.v)?),
+        _ => (0., 0.),
+    };
+    let ph = Dim::constant(ph);
+    let pr = Dim::constant(pr);
+    let clear_w = w.minus(&l).minus(&r);
+    let clear_d = d.minus(&back);
+    let clear_h = h.minus(&ph).minus(&top).minus(&bottom);
+    if clear_w.v <= 0. || clear_d.v <= 0. || clear_h.v <= 0. {
+        return Err(tr("wood.space").into());
+    }
+    let side_d = if opt.back == 0 { clear_d.clone() } else { d.clone() };
+    let side_base = if opt.bottom == 0 { ph.plus(&bottom) } else { Dim::constant(0.) };
+    let side_h = if opt.top == 0 { h.minus(&top).minus(&side_base) } else { h.minus(&side_base) };
+    let inner_x = x.plus(&l);
+    let inner_z = z.plus(&ph).plus(&bottom);
+    let right_x = x.plus(&w).minus(&r);
+    let top_z = z.plus(&h).minus(&top);
+    let base_z = z.plus(&ph);
+    cabinet_board(&mut batch, &label("wood.left"), [&x, &y, &z.plus(&side_base)], [&l, &side_d, &side_h])?;
+    cabinet_board(&mut batch, &label("wood.right"), [&right_x, &y, &z.plus(&side_base)], [&r, &side_d, &side_h])?;
+    for (key, z_at, t, mode) in [("wood.top", &top_z, &top, opt.top), ("wood.bottom", &base_z, &bottom, opt.bottom)] {
+        let (xx, ww) = if mode == 0 { (&x, &w) } else { (&inner_x, &clear_w) };
+        cabinet_board(&mut batch, &label(key), [xx, &y, z_at], [ww, &side_d, t])?;
+    }
+    // A recouvrant back closes the entire case; an inset back sits within all four panels.
+    let rear_y = y.plus(&clear_d);
+    if opt.back == 0 {
+        cabinet_board(&mut batch, &label("wood.back"), [&x, &rear_y, &base_z], [&w, &back, &h.minus(&ph)])?;
+    } else {
+        cabinet_board(&mut batch, &label("wood.back"), [&inner_x, &rear_y, &inner_z], [&clear_w, &back, &clear_h])?;
+    }
+    if opt.plinth != 0 {
+        let py = y.plus(&pr);
+        let rear = y.plus(&clear_d).minus(&pl);
+        if rear.v <= py.v + pl.v {
+            return Err(tr("wood.space").into());
+        }
+        let (px, pw) = if opt.bottom == 0 { (&x, &w) } else { (&inner_x, &clear_w) };
+        cabinet_board(&mut batch, &label("wood.plinth"), [px, &py, &z], [pw, &pl, &ph])?;
+        cabinet_board(&mut batch, &format!("{} · {}", label("wood.plinth"), tr("wood.back")), [px, &rear, &z], [pw, &pl, &ph])?;
+        if opt.bottom == 0 {
+            if w.v <= 2. * pl.v {
+                return Err(tr("wood.space").into());
+            }
+            let length = rear.minus(&py).minus(&pl);
+            cabinet_board(&mut batch, &format!("{} · {}", label("wood.plinth"), tr("wood.left")), [&x, &py.plus(&pl), &z], [&pl, &length, &ph])?;
+            cabinet_board(
+                &mut batch,
+                &format!("{} · {}", label("wood.plinth"), tr("wood.right")),
+                [&x.plus(&w).minus(&pl), &py.plus(&pl), &z],
+                [&pl, &length, &ph],
+            )?;
+        }
+    }
+    let divider_at = distribute(&clear_w, &dividers, opt.divider_manual, &opt.divider_positions)?;
+    let mut bays: Vec<(Dim, Dim)> = Vec::new();
+    let mut panels = vec![(label("wood.left"), x.clone(), l.clone(), false, true), (label("wood.right"), right_x.clone(), r.clone(), true, false)];
+    let mut last = Dim::constant(0.);
+    for (i, (at, t)) in divider_at.iter().zip(&dividers).enumerate() {
+        let n = format!("{} {}", label("wood.divider"), i + 1);
+        let xx = inner_x.plus(at);
+        cabinet_board(&mut batch, &n, [&xx, &y, &inner_z], [t, &clear_d, &clear_h])?;
+        panels.push((n, xx, t.clone(), true, true));
+        bays.push((inner_x.plus(&last), at.minus(&last)));
+        last = at.plus(t);
+    }
+    bays.push((inner_x.plus(&last), clear_w.minus(&last)));
+    if bays.iter().any(|(_, span)| span.v < 0.1) {
+        return Err(tr("wood.space").into());
+    }
+    // Separate boards in each bay, with independent thickness and position.
+    for (j, ((xx, ww), bay_shelves)) in bays.iter().zip(&shelves).enumerate() {
+        let shelf_at = distribute(&clear_h, bay_shelves, opt.shelf_manual, &opt.shelf_positions[j * 12..j * 12 + ns])?;
+        for (i, (at, t)) in shelf_at.iter().zip(bay_shelves).enumerate() {
+            let n = if bays.len() == 1 {
+                format!("{} {}", label("wood.shelf"), i + 1)
+            } else {
+                format!("{} {} · {}", label("wood.shelf"), i + 1, j + 1)
+            };
+            cabinet_board(&mut batch, &n, [xx, &y, &inner_z.plus(at)], [ww, &clear_d, t])?;
+        }
+    }
+    if f.door {
+        cabinet_board(&mut batch, &label("wood.facade"), [&x, &y.minus(&door), &base_z], [&w, &door, &h.minus(&ph)])?;
+    }
+    if opt.system32 {
+        let drilling = number(&opt.hole_depth, 1., 200.)?;
+        // System 32: 5 mm diameter, 32 mm pitch, 37 mm from front/rear panel edges.
+        // Centre the hole grid within the usable height; leave at least 16 mm at each end.
+        if clear_h.v < 32. || clear_d.v <= 79. {
+            return Err(tr("wood.space").into());
+        }
+        let steps = ((clear_h.v - 32.) / 32.).floor() as usize;
+        let faces = 2 + 2 * nd;
+        if (steps + 1) * 2 * faces > 384 {
+            return Err(tr("wood.hole_limit").into());
+        }
+        for (n, xx, t, left_face, right_face) in panels {
+            // Preserve a web in double-sided dividers, and never drill through the external face.
+            let depth = drilling.min(if left_face && right_face { (t.v - 1.) / 2. } else { t.v - 1. });
+            if depth < 1. {
+                return Err(tr("wood.space").into());
+            }
+            for (face, enabled) in [(0, left_face), (1, right_face)] {
+                if !enabled {
+                    continue;
+                }
+                let (base, dir) =
+                    if face == 0 { (xx.minus(&Dim::constant(0.01)), [1., 0., 0.]) } else { (xx.plus(&t).plus(&Dim::constant(0.01)), [-1., 0., 0.]) };
+                // Align both rows across all bays, even with an inset back. The rear row
+                // uses the usable depth of the shelves rather than the outer cabinet depth.
+                let front_offset = Dim::constant(37.);
+                let row_spacing = clear_d.minus(&Dim::constant(74.));
+                let yy = y.plus(&front_offset);
+                // Keep the grid centred if the cabinet height is subsequently edited.
+                let zz = inner_z.plus(&clear_h.minus(&Dim::constant(32. * steps as f64)).div(2));
+                // One seed and a rectangular feature pattern per face: the engine applies
+                // the copied cutters as a batch, instead of rebuilding after every hole.
+                let seed = format!("{n} · {} · {}", tr("wood.system32"), face + 1);
+                batch.push((
+                    "solid.cylinder".into(),
+                    json!({
+                        "base":[base.e,yy.e,zz.e], "axis":dir, "diameter":"5 mm",
+                        "height":mm(depth+0.01), "operation":"cut", "targets":[n], "name":seed
+                    }),
+                ));
+                batch.push((
+                    "solid.pattern.rectangular".into(),
+                    json!({
+                        "features":[seed], "dir1":[0,0,1], "count1":steps+1, "spacing1":"32 mm",
+                        "dir2":[0,1,0], "count2":2, "spacing2":row_spacing.e,
+                        "name":format!("{seed} · {}", tr("wood.grid"))
+                    }),
+                ));
+            }
+        }
+    }
+    let state = app.session.model.state();
+    if batch.iter().filter_map(|(_, p)| p["body_name"].as_str()).any(|n| state.body(n).is_some()) {
+        return Err(tr("wood.duplicate").into());
+    }
+    Ok(batch)
+}
+
+/// The same recipe is evaluated on a scratch session by the ordinary preview engine.
+pub(crate) fn preview_commands(app: &SolveApp) -> Option<Result<Batch, String>> {
+    let f = app.ui.wood_form.as_ref()?;
+    (f.tool == Cabinet && ready(app) && app.ui.woodworking && app.ui.tab == "wood.furniture").then(|| cabinet_commands(app, f))
 }
 
 #[derive(Clone)]
@@ -538,7 +953,8 @@ pub(crate) fn apply(app: &mut SolveApp, f: &Form) -> Result<(), String> {
     let mut batch = Vec::new();
     let create = matches!(f.tool, Panel | Cabinet | Bookcase);
     match f.tool {
-        Panel | Cabinet | Bookcase => furniture(app, f, &mut batch)?,
+        Cabinet => batch = cabinet_commands(app, f)?,
+        Panel | Bookcase => furniture(app, f, &mut batch)?,
         Dowel | Tenon => join(app, f, &mut batch)?,
         Knob | Handle => hardware(app, f, &mut batch)?,
         _ => return Err(tr("wood.invalid").into()),
@@ -558,4 +974,129 @@ pub(crate) fn apply(app: &mut SolveApp, f: &Form) -> Result<(), String> {
         app.fit_view();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cabinet_automatic_distribution_accounts_for_unequal_thickness() {
+        let thickness = [Dim::constant(18.), Dim::constant(22.)];
+        let positions = [String::new(), String::new()];
+        let at = distribute(&Dim::constant(340.), &thickness, false, &positions).expect("valid space");
+        assert!((at[0].v - 100.).abs() < 1e-8);
+        assert!((at[1].v - 218.).abs() < 1e-8);
+    }
+    #[test]
+    fn cabinet_custom_positions_reject_overlap() {
+        let thickness = [Dim::constant(18.), Dim::constant(18.)];
+        let positions = ["50".into(), "55".into()];
+        assert!(distribute(&Dim::constant(200.), &thickness, true, &positions).is_err());
+    }
+    #[test]
+    fn cabinet_custom_blank_falls_back_to_auto() {
+        let thickness = [Dim::constant(18.)];
+        let positions = [String::new()];
+        let at = distribute(&Dim::constant(182.), &thickness, true, &positions).expect("valid space");
+        assert!((at[0].v - 82.).abs() < 1e-8);
+    }
+
+    fn cabinet_form() -> (SolveApp, Form) {
+        let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        let form = Form::new(&app, Cabinet, "wood.cabinet", "shell");
+        (app, form)
+    }
+
+    #[test]
+    fn cabinet_mounts_keep_envelope_and_do_not_overlap() {
+        let (app, mut form) = cabinet_form();
+        let before = app.session.doc.clone();
+        for top in 0..=1 {
+            for bottom in 0..=1 {
+                for back in 0..=1 {
+                    form.cabinet.top = top;
+                    form.cabinet.bottom = bottom;
+                    form.cabinet.back = back;
+                    let commands = cabinet_commands(&app, &form).expect("valid cabinet");
+                    let preview = app.session.preview(&commands).expect("cabinet evaluates");
+                    assert_eq!(preview.after.bodies.len(), 6);
+                    let bounds: Vec<_> = preview.after.bodies.iter().map(|b| b.mesh_bounds()).collect();
+                    let extent = bounds.iter().fold(Aabb3::EMPTY, |sum, b| sum.union(b));
+                    assert!((extent.size().x - 600.).abs() < 1e-6);
+                    assert!((extent.size().y - 400.).abs() < 1e-6);
+                    assert!((extent.size().z - 720.).abs() < 1e-6);
+                    assert!((bounds[2].size().x - if bottom == 0 { 600. } else { 564. }).abs() < 1e-6);
+                    assert!((bounds[3].size().x - if top == 0 { 600. } else { 564. }).abs() < 1e-6);
+                    assert!((bounds[4].size().x - if back == 0 { 600. } else { 564. }).abs() < 1e-6);
+                    for (i, a) in bounds.iter().enumerate() {
+                        for b in bounds.iter().skip(i + 1) {
+                            let ov = a.max.min(b.max) - a.min.max(b.min);
+                            assert!(ov.x <= 1e-6 || ov.y <= 1e-6 || ov.z <= 1e-6, "{top} {bottom} {back}: {a:?} {b:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(std::sync::Arc::ptr_eq(&before, &app.session.doc));
+        assert!(app.session.model.state().bodies.is_empty());
+    }
+
+    #[test]
+    fn cabinet_individual_panels_manual_positions_and_plinth() {
+        let (app, mut form) = cabinet_form();
+        let opt = &mut form.cabinet;
+        opt.dividers = "1".into();
+        opt.individual = true;
+        opt.thickness[0] = "20".into();
+        opt.thickness[1] = "16".into();
+        opt.thickness[4] = "8".into();
+        opt.thickness[3] = "16".into();
+        opt.shelf_thickness[0] = "16".into();
+        opt.shelf_thickness[12] = "20".into();
+        opt.back = 0;
+        opt.plinth = 2;
+        opt.plinth_height = "100".into();
+        opt.plinth_recess = "45".into();
+        opt.divider_manual = true;
+        opt.divider_positions[0] = "200".into();
+        opt.shelf_manual = true;
+        opt.shelf_positions[0] = "150".into();
+        opt.shelf_positions[12] = "180".into();
+        let preview = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap();
+        let state = &preview.after;
+        assert_eq!(state.bodies.len(), 10);
+        let bounds = |suffix: &str| state.body(&format!("{} · {suffix}", form.name)).unwrap().mesh_bounds();
+        let divider = bounds(&format!("{} 1", tr("wood.divider")));
+        assert!((divider.min.x - 220.).abs() < 1e-6);
+        let left = bounds(&format!("{} 1 · 1", tr("wood.shelf")));
+        let right = bounds(&format!("{} 1 · 2", tr("wood.shelf")));
+        assert!((left.min.z - 266.).abs() < 1e-6 && (left.size().x - 200.).abs() < 1e-6 && (left.size().z - 16.).abs() < 1e-6);
+        assert!((right.min.z - 296.).abs() < 1e-6 && (right.min.x - 238.).abs() < 1e-6 && (right.size().z - 20.).abs() < 1e-6);
+        let plinth = bounds(tr("wood.plinth"));
+        assert!((plinth.min.y - 45.).abs() < 1e-6 && (plinth.size().z - 100.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cabinet_system32_keeps_blind_holes_on_the_correct_faces() {
+        let (app, mut form) = cabinet_form();
+        form.size[2] = "164".into();
+        form.shelves = "0".into();
+        form.cabinet.dividers = "1".into();
+        let before = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
+        form.cabinet.system32 = true;
+        let drilled = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
+        let area = std::f64::consts::PI * 2.5_f64.powi(2);
+        for (suffix, n, depth) in
+            [(tr("wood.left").to_owned(), 8., 12.), (tr("wood.right").to_owned(), 8., 12.), (format!("{} 1", tr("wood.divider")), 16., 8.5)]
+        {
+            let name = format!("{} · {suffix}", form.name);
+            let a = before.body(&name).unwrap();
+            let b = drilled.body(&name).unwrap();
+            let loss = a.measure().unwrap().volume - b.measure().unwrap().volume;
+            let expected = area * n * depth;
+            // Curved walls are measured with a finite integration tolerance. A 0.2% margin
+            // covers that approximation, but is far smaller than the loss of even one hole.
+            assert!((loss - expected).abs() < expected * 0.002, "{name}: {loss}");
+        }
+    }
 }
