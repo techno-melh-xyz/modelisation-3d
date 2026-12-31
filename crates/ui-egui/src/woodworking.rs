@@ -210,7 +210,6 @@ struct DoorLayout {
 
 impl DoorOptions {
     fn fields(&mut self, ui: &mut egui::Ui) {
-        ui_kit::checkbox(ui, tr("wood.door_pair"), &mut self.pair);
         ui_kit::section(ui, "wood_door_gaps", tr("wood.door_gaps"), true, |ui| {
             ui_kit::text_row(ui, tr("wood.door_top_gap"), &mut self.top, "mm");
             ui_kit::text_row(ui, tr("wood.door_bottom_gap"), &mut self.bottom, "mm");
@@ -642,11 +641,17 @@ impl Form {
                     ui_kit::text_row(ui, tr("wood.shelves"), &mut self.shelves, "0 – 12");
                     if self.tool == Cabinet {
                         self.cabinet.fields(ui, &self.shelves, &mut self.thick, &self.size[1]);
-                    }
-                    ui_kit::checkbox(ui, tr("wood.door"), &mut self.door);
-                    if self.tool == Cabinet && self.door {
-                        self.cabinet.doors.fields(ui);
-                        self.cabinet.hinges.fields(ui, self.cabinet.doors.pair);
+                        let mut doors = if !self.door { 0 } else if self.cabinet.doors.pair { 2 } else { 1 };
+                        ui_kit::choice_row(ui, tr("wood.door_count"), "wood_door_count", &mut doors,
+                            &[tr("wood.none"), tr("wood.door_single"), tr("wood.door_pair")]);
+                        self.door = doors != 0;
+                        self.cabinet.doors.pair = doors == 2;
+                        if self.door {
+                            self.cabinet.doors.fields(ui);
+                            self.cabinet.hinges.fields(ui, self.cabinet.doors.pair);
+                        }
+                    } else {
+                        ui_kit::checkbox(ui, tr("wood.door"), &mut self.door);
                     }
                 }
                 for (v, key) in self.xyz.iter_mut().zip(["wood.x", "wood.y", "wood.z"]) {
@@ -1119,26 +1124,34 @@ fn grid_runs(first: &Dim, count: usize, pitch: f64, reserved: &[Dim]) -> Vec<(Di
 #[allow(clippy::too_many_arguments)]
 fn drill_grid_group(batch: &mut Batch, body: &str, base: &Dim, dir: [f64; 3], yy: &Dim, first: &Dim, count: usize, pitch: f64,
     row_count: usize, row_spacing: &Dim, depth: f64, seed: &str) {
-    batch.push((
-        "solid.cylinder".into(),
-        json!({
-            "base":[base.e, yy.e, first.e], "axis":dir, "diameter":"5 mm",
-            "height":mm(depth + 0.01), "operation":"cut", "targets":[body], "name":seed
-        }),
-    ));
-    if count > 1 || row_count > 1 {
-        let pattern_name = format!("{seed} · {}", tr("wood.grid"));
-        let mut params = if count > 1 {
-            json!({"features":[seed], "dir1":[0, 0, 1], "count1":count, "spacing1":mm(pitch), "name":pattern_name})
-        } else {
-            json!({"features":[seed], "dir1":[0, 1, 0], "count1":row_count, "spacing1":row_spacing.e, "name":pattern_name})
-        };
-        if count > 1 && row_count > 1 {
-            params["dir2"] = json!([0, 1, 0]);
-            params["count2"] = json!(row_count);
-            params["spacing2"] = json!(row_spacing.e);
+    // A pattern is a single, synchronous kernel operation. Bound the number of cuts
+    // per pattern so even a tall cabinet yields between short runs on WebAssembly.
+    let chunk = (8 / row_count.max(1)).max(1);
+    for start in (0..count).step_by(chunk) {
+        let first = first.plus(&Dim::constant(start as f64 * pitch));
+        let count = (count - start).min(chunk);
+        let seed = format!("{seed} · {}", start / chunk + 1);
+        batch.push((
+            "solid.cylinder".into(),
+            json!({
+                "base":[base.e, yy.e, first.e], "axis":dir, "diameter":"5 mm",
+                "height":mm(depth + 0.01), "operation":"cut", "targets":[body], "name":seed
+            }),
+        ));
+        if count > 1 || row_count > 1 {
+            let pattern_name = format!("{seed} · {}", tr("wood.grid"));
+            let mut params = if count > 1 {
+                json!({"features":[seed], "dir1":[0, 0, 1], "count1":count, "spacing1":mm(pitch), "name":pattern_name})
+            } else {
+                json!({"features":[seed], "dir1":[0, 1, 0], "count1":row_count, "spacing1":row_spacing.e, "name":pattern_name})
+            };
+            if count > 1 && row_count > 1 {
+                params["dir2"] = json!([0, 1, 0]);
+                params["count2"] = json!(row_count);
+                params["spacing2"] = json!(row_spacing.e);
+            }
+            batch.push(("solid.pattern.rectangular".into(), params));
         }
-        batch.push(("solid.pattern.rectangular".into(), params));
     }
 }
 
@@ -1523,7 +1536,7 @@ fn paint_marks(app: &SolveApp, ctx: &egui::Context, marks: &[DrillMark]) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("wood_bore_overlay"))).with_clip_rect(layout.drawable);
     let t = Tokens::get();
     for mark in marks {
-        let Some(p) = proj.to_screen(mark.point).filter(|p| p.is_finite() && layout.drawable.contains(*p)) else { continue };
+        let Some(_) = proj.to_screen(mark.point).filter(|p| p.is_finite() && layout.drawable.contains(*p)) else { continue };
         let r = mark.diameter / 2.0;
         let dx = if mark.door { Vec3::new(r, 0.0, 0.0) } else { Vec3::new(0.0, r, 0.0) };
         let dz = Vec3::new(0.0, 0.0, r);
@@ -1751,9 +1764,14 @@ mod tests {
                     assert!((extent.size().x - 600.).abs() < 1e-6);
                     assert!((extent.size().y - 400.).abs() < 1e-6);
                     assert!((extent.size().z - 720.).abs() < 1e-6);
-                    assert!((bounds[2].size().x - if bottom == 0 { 600. } else { 564. }).abs() < 1e-6);
-                    assert!((bounds[3].size().x - if top == 0 { 600. } else { 564. }).abs() < 1e-6);
-                    assert!((bounds[4].size().x - if back == 0 { 600. } else { 564. }).abs() < 1e-6);
+                    // Body iteration order is not the board creation order.
+                    for (key, mode) in [("wood.bottom", bottom), ("wood.top", top), ("wood.back", back)] {
+                        let name = format!("{} · {}", form.name, tr(key));
+                        let body = preview.after.body(&name).unwrap();
+                        let width = body.mesh_bounds().size().x;
+                        let expected = if mode == 0 { 600.0 } else { 564.0 };
+                        assert!((width - expected).abs() < 1e-6, "{key}: {width} vs {expected}, mounts {top}/{bottom}/{back}");
+                    }
                     for (i, a) in bounds.iter().enumerate() {
                         for b in bounds.iter().skip(i + 1) {
                             let ov = a.max.min(b.max) - a.min.max(b.min);
@@ -1980,7 +1998,11 @@ mod tests {
             let loss = body.measure().unwrap().volume - actual.measure().unwrap().volume;
             if body.name == facade {
                 assert!((loss - expected).abs() < expected * 0.002, "{loss}");
-                assert_eq!(body.mesh_bounds(), actual.mesh_bounds());
+                let a = body.mesh_bounds();
+                let b = actual.mesh_bounds();
+                for delta in [a.min - b.min, a.max - b.max] {
+                    assert!(delta.x.abs().max(delta.y.abs()).max(delta.z.abs()) < 1e-6);
+                }
             } else if body.name == format!("{} · {}", form.name, tr("wood.left")) {
                 let mount_volume = 4.0 * 2.5_f64.powi(2) * std::f64::consts::PI * 12.0;
                 assert!((loss - mount_volume).abs() < mount_volume * 0.002, "{loss}");
@@ -2038,6 +2060,9 @@ mod tests {
             assert!(preview.iter().all(|(id, _)| id == "solid.box" || id == "parameters.change"));
             let full = cabinet_commands(&app, &f).unwrap();
             assert!(full.iter().any(|(id, _)| id == "solid.pattern.rectangular"));
+            for (_, params) in full.iter().filter(|(id, _)| id == "solid.pattern.rectangular") {
+                assert!(params["count1"].as_u64().unwrap() * params["count2"].as_u64().unwrap_or(1) <= 8);
+            }
         }
         let original = app.session.doc.clone();
         let job = CabinetJob::new(&app, &f).unwrap();
