@@ -154,11 +154,121 @@ pub(crate) fn ribbon(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, labels: 
 }
 
 #[derive(Clone, Debug)]
+struct GridOptions {
+    pitch_mode: usize,
+    custom_pitch: String,
+    front: String,
+    rear: String,
+    align_rear: bool,
+    start: String,
+    start_reference: usize,
+    top_clearance: String,
+    double_front: bool,
+    double_rear: bool,
+}
+impl Default for GridOptions {
+    fn default() -> Self {
+        Self {
+            pitch_mode: 0,
+            custom_pitch: "32".into(),
+            front: "37".into(),
+            rear: "37".into(),
+            align_rear: false,
+            start: "64".into(),
+            start_reference: 1,
+            top_clearance: "16".into(),
+            double_front: false,
+            double_rear: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct HingeOptions {
+    enabled: bool,
+    pattern: usize,
+    side: usize,
+    count: String,
+    bottom: String,
+    top: String,
+    cup_diameter: String,
+    cup_depth: String,
+    cup_edge: String,
+    screw_diameter: String,
+    screw_depth: String,
+    screw_spacing: String,
+    screw_offset: String,
+}
+impl Default for HingeOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            pattern: 0,
+            side: 0,
+            count: "2".into(),
+            bottom: "112".into(),
+            top: "112".into(),
+            cup_diameter: "35".into(),
+            cup_depth: "13".into(),
+            cup_edge: "22.5".into(),
+            screw_diameter: "3.2".into(),
+            screw_depth: "13".into(),
+            screw_spacing: "48".into(),
+            screw_offset: "6".into(),
+        }
+    }
+}
+impl HingeOptions {
+    fn fields(&mut self, ui: &mut egui::Ui) {
+        ui_kit::section(ui, "wood_hinges", tr("wood.hinges"), false, |ui| {
+            ui_kit::checkbox(ui, tr("wood.hinges_enable"), &mut self.enabled);
+            if !self.enabled {
+                return;
+            }
+            ui_kit::choice_row(
+                ui, tr("wood.hinge_pattern"), "wood_hinge_pattern", &mut self.pattern,
+                &[tr("wood.hinge_standard"), tr("wood.hinge_blum"), tr("wood.hinge_hettich"), tr("wood.custom")],
+            );
+            ui_kit::choice_row(ui, tr("wood.hinge_side"), "wood_hinge_side", &mut self.side, &[tr("wood.left"), tr("wood.right")]);
+            ui_kit::text_row(ui, tr("wood.hinge_count"), &mut self.count, "2 – 8");
+            ui_kit::text_row(ui, tr("wood.hinge_bottom"), &mut self.bottom, "mm");
+            ui_kit::text_row(ui, tr("wood.hinge_top"), &mut self.top, "mm");
+            ui_kit::text_row(ui, tr("wood.hinge_cup_diameter"), &mut self.cup_diameter, "mm");
+            ui_kit::text_row(ui, tr("wood.hinge_cup_depth"), &mut self.cup_depth, "mm");
+            ui_kit::text_row(ui, tr("wood.hinge_cup_edge"), &mut self.cup_edge, "mm");
+            ui_kit::text_row(ui, tr("wood.hinge_screw_diameter"), &mut self.screw_diameter, "mm");
+            ui_kit::text_row(ui, tr("wood.hinge_screw_depth"), &mut self.screw_depth, "mm");
+            if self.pattern == 3 {
+                ui_kit::text_row(ui, tr("wood.hinge_screw_spacing"), &mut self.screw_spacing, "mm");
+                ui_kit::text_row(ui, tr("wood.hinge_screw_offset"), &mut self.screw_offset, "mm");
+            } else if let Ok((spacing, offset)) = self.screw_pattern() {
+                ui_kit::text(
+                    ui, &format!("{}: {spacing} mm · {}: {offset} mm", tr("wood.hinge_screw_spacing"), tr("wood.hinge_screw_offset")),
+                    ui_kit::Text::Note("wood_hinge_preset_dimensions"),
+                );
+            }
+            ui_kit::text(ui, tr("wood.hinge_hint"), ui_kit::Text::Note("wood_hinge_hint"));
+        });
+    }
+
+    fn screw_pattern(&self) -> Result<(f64, f64), String> {
+        match self.pattern {
+            0 => Ok((48.0, 6.0)),
+            1 => Ok((45.0, 9.5)),
+            2 => Ok((52.0, 5.5)),
+            3 => Ok((number(&self.screw_spacing, 2.0, 200.0)?, number(&self.screw_offset, -100.0, 100.0)?)),
+            _ => Err(tr("wood.invalid").into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct CabinetOptions {
     top: usize,
     bottom: usize,
     back: usize,
     individual: bool,
+    last_common: String,
     thickness: [String; 7],
     shelf_thickness: Vec<String>,
     divider_thickness: Vec<String>,
@@ -172,6 +282,8 @@ struct CabinetOptions {
     plinth_recess: String,
     system32: bool,
     hole_depth: String,
+    grid: GridOptions,
+    hinges: HingeOptions,
     framed: Option<(u64, Rect)>,
 }
 impl Default for CabinetOptions {
@@ -181,9 +293,10 @@ impl Default for CabinetOptions {
             bottom: 1,
             back: 1,
             individual: false,
-            thickness: std::array::from_fn(|_| String::new()),
-            shelf_thickness: vec![String::new(); 12 * 13],
-            divider_thickness: vec![String::new(); 12],
+            last_common: "18".into(),
+            thickness: std::array::from_fn(|_| "18".into()),
+            shelf_thickness: vec!["18".into(); 12 * 13],
+            divider_thickness: vec!["18".into(); 12],
             dividers: "0".into(),
             shelf_manual: false,
             divider_manual: false,
@@ -194,6 +307,8 @@ impl Default for CabinetOptions {
             plinth_recess: "50".into(),
             system32: false,
             hole_depth: "12".into(),
+            grid: GridOptions::default(),
+            hinges: HingeOptions::default(),
             framed: None,
         }
     }
@@ -202,7 +317,24 @@ fn quantity(raw: &str) -> Result<usize, String> {
     raw.trim().parse::<usize>().ok().filter(|n| *n <= 12).ok_or_else(|| tr("wood.invalid").into())
 }
 impl CabinetOptions {
-    fn fields(&mut self, ui: &mut egui::Ui, shelves: &str, common_thickness: &mut String) {
+    /// Update inherited values when the common thickness changes, while leaving exceptions intact.
+    fn sync_thickness(&mut self, common: &str, fill_blanks: bool) {
+        if number(common, 1.0, 200.0).is_err() {
+            return;
+        }
+        let changed = self.last_common != common;
+        if !changed && !fill_blanks {
+            return;
+        }
+        for value in self.thickness.iter_mut().chain(self.shelf_thickness.iter_mut()).chain(self.divider_thickness.iter_mut()) {
+            if value.trim().is_empty() || (changed && *value == self.last_common) {
+                *value = common.to_owned();
+            }
+        }
+        self.last_common = common.to_owned();
+    }
+
+    fn fields(&mut self, ui: &mut egui::Ui, shelves: &str, common_thickness: &mut String, cabinet_depth: &str) {
         let ns = quantity(shelves).unwrap_or(0);
         ui_kit::text_row(ui, tr("wood.dividers"), &mut self.dividers, "0 – 12");
         let nd = quantity(&self.dividers).unwrap_or(0);
@@ -214,9 +346,11 @@ impl CabinetOptions {
         });
         ui_kit::section(ui, "wood_thicknesses", tr("wood.thicknesses"), true, |ui| {
             ui_kit::text_row(ui, tr("wood.common_thickness"), common_thickness, "mm");
+            let was_individual = self.individual;
             ui_kit::checkbox(ui, tr("wood.individual"), &mut self.individual);
+            self.sync_thickness(common_thickness, self.individual && !was_individual);
             if self.individual {
-                ui_kit::text(ui, tr("wood.thickness_hint"), ui_kit::Text::Note("wood_thickness_hint"));
+                ui_kit::text(ui, tr("wood.thickness_prefill_hint"), ui_kit::Text::Note("wood_thickness_hint"));
                 for (value, key) in
                     self.thickness.iter_mut().zip(["wood.left", "wood.right", "wood.top", "wood.bottom", "wood.back", "wood.plinth", "wood.facade"])
                 {
@@ -274,11 +408,44 @@ impl CabinetOptions {
                 ui_kit::text_row(ui, tr("wood.plinth_recess"), &mut self.plinth_recess, "mm");
             }
         });
-        ui_kit::section(ui, "wood_system32", tr("wood.system32"), false, |ui| {
-            ui_kit::checkbox(ui, tr("wood.system32_enable"), &mut self.system32);
+        ui_kit::section(ui, "wood_system32", tr("wood.drill_grid"), false, |ui| {
+            ui_kit::checkbox(ui, tr("wood.drill_grid_enable"), &mut self.system32);
             if self.system32 {
-                ui_kit::text(ui, tr("wood.system32_hint"), ui_kit::Text::Note("wood_system32_hint"));
+                let g = &mut self.grid;
+                ui_kit::choice_row(
+                    ui, tr("wood.grid_pitch"), "wood_grid_pitch", &mut g.pitch_mode,
+                    &[tr("wood.system32"), tr("wood.system25"), tr("wood.custom")],
+                );
+                if g.pitch_mode == 2 {
+                    ui_kit::text_row(ui, tr("wood.grid_pitch"), &mut g.custom_pitch, "mm");
+                }
                 ui_kit::text_row(ui, tr("wood.hole_depth"), &mut self.hole_depth, "mm");
+                ui_kit::text_row(ui, tr("wood.grid_front"), &mut g.front, "mm");
+                ui_kit::text_row(ui, tr("wood.grid_rear"), &mut g.rear, "mm");
+                ui_kit::checkbox(ui, tr("wood.grid_align_rear"), &mut g.align_rear);
+                ui_kit::checkbox(ui, tr("wood.grid_double_front"), &mut g.double_front);
+                ui_kit::checkbox(ui, tr("wood.grid_double_rear"), &mut g.double_rear);
+                ui_kit::choice_row(
+                    ui, tr("wood.grid_start_reference"), "wood_grid_start_ref", &mut g.start_reference,
+                    &[tr("wood.grid_outer_bottom"), tr("wood.grid_inner_bottom")],
+                );
+                ui_kit::text_row(ui, tr("wood.grid_start"), &mut g.start, "mm");
+                ui_kit::text_row(ui, tr("wood.grid_top_clearance"), &mut g.top_clearance, "mm");
+                let back_thickness = if self.individual && !self.thickness[4].trim().is_empty() {
+                    self.thickness[4].as_str()
+                } else {
+                    common_thickness.as_str()
+                };
+                if let (Ok(d), Ok(b)) = (number(cabinet_depth, 0.1, 20000.0), number(back_thickness, 1.0, 200.0))
+                    && let Ok(rows) = g.rows(&Dim::constant(d - b))
+                    && let Some(rear) = rows.last()
+                {
+                    ui_kit::text(
+                        ui, &format!("{}: {:.1} mm", tr("wood.grid_actual_rear"), d - b - rear.v),
+                        ui_kit::Text::Note("wood_grid_actual_rear"),
+                    );
+                }
+                ui_kit::text(ui, tr("wood.grid_hint"), ui_kit::Text::Note("wood_grid_hint"));
             }
         });
     }
@@ -345,9 +512,12 @@ impl Form {
                     }
                     ui_kit::text_row(ui, tr("wood.shelves"), &mut self.shelves, "0 – 12");
                     if self.tool == Cabinet {
-                        self.cabinet.fields(ui, &self.shelves, &mut self.thick);
+                        self.cabinet.fields(ui, &self.shelves, &mut self.thick, &self.size[1]);
                     }
                     ui_kit::checkbox(ui, tr("wood.door"), &mut self.door);
+                    if self.tool == Cabinet && self.door {
+                        self.cabinet.hinges.fields(ui);
+                    }
                 }
                 for (v, key) in self.xyz.iter_mut().zip(["wood.x", "wood.y", "wood.z"]) {
                     input(ui, key, v);
@@ -686,6 +856,221 @@ fn distribute(span: &Dim, thickness: &[Dim], custom: bool, positions: &[String])
     Ok(out)
 }
 
+/// The drilling rows are offsets from the front edge of the usable panel depth.
+impl GridOptions {
+    fn pitch(&self) -> Result<f64, String> {
+        match self.pitch_mode {
+            0 => Ok(32.0),
+            1 => Ok(25.0),
+            2 => number(&self.custom_pitch, 6.0, 200.0),
+            _ => Err(tr("wood.invalid").into()),
+        }
+    }
+
+    fn rows(&self, clear_depth: &Dim) -> Result<Vec<Dim>, String> {
+        let pitch = self.pitch()?;
+        // A 5 mm hole must retain material at the edge and between neighboring rows.
+        let min_edge = 3.0;
+        let min_gap = 5.1;
+        let front = number(&self.front, min_edge, clear_depth.v - min_edge)?;
+        let requested_rear = number(&self.rear, min_edge, clear_depth.v - min_edge)?;
+        let extra_front = if self.double_front { pitch } else { 0.0 };
+        let extra_rear = if self.double_rear { pitch } else { 0.0 };
+        let front_primary = Dim::constant(front);
+        let rear_primary = if self.align_rear {
+            // Choose the closest admissible multiple of the selected pitch between the
+            // primary rows, measured from the front row, while leaving all rows distinct.
+            let min_n = ((extra_front + extra_rear + min_gap) / pitch).ceil().max(1.0);
+            let max_n = ((clear_depth.v - min_edge - front) / pitch).floor();
+            if min_n > max_n {
+                return Err(tr("wood.grid_geometry_error").into());
+            }
+            let n = ((clear_depth.v - requested_rear - front) / pitch).round().clamp(min_n, max_n);
+            front_primary.plus(&Dim::constant(n * pitch))
+        } else {
+            clear_depth.minus(&Dim::constant(requested_rear))
+        };
+        let mut rows = vec![front_primary.clone()];
+        if self.double_front {
+            rows.push(front_primary.plus(&Dim::constant(pitch)));
+        }
+        if self.double_rear {
+            rows.push(rear_primary.minus(&Dim::constant(pitch)));
+        }
+        rows.push(rear_primary);
+        if rows.iter().any(|r| r.v < min_edge - 1e-8 || r.v > clear_depth.v - min_edge + 1e-8)
+            || rows.windows(2).any(|p| p[1].v - p[0].v < min_gap - 1e-8)
+        {
+            return Err(tr("wood.grid_geometry_error").into());
+        }
+        Ok(rows)
+    }
+
+    /// The first hole is referenced either to the outside bottom or to the usable bottom.
+    fn levels(&self, outer_bottom: &Dim, inner_bottom: &Dim, clear_height: &Dim) -> Result<(Dim, usize), String> {
+        let pitch = self.pitch()?;
+        let start = number(&self.start, 0.0, 20000.0)?;
+        let top_margin = number(&self.top_clearance, 3.0, 20000.0)?;
+        let base = match self.start_reference {
+            0 => outer_bottom,
+            1 => inner_bottom,
+            _ => return Err(tr("wood.invalid").into()),
+        };
+        let first = base.plus(&Dim::constant(start));
+        let last = inner_bottom.v + clear_height.v - top_margin;
+        if first.v < inner_bottom.v + 3.0 - 1e-8 || first.v > last + 1e-8 {
+            return Err(tr("wood.grid_height_error").into());
+        }
+        let count = (((last - first.v) / pitch + 1e-8).floor().max(0.0) as usize) + 1;
+        Ok((first, count))
+    }
+}
+
+/// Group primary front/rear rows when there are no secondary rows. Otherwise keep
+/// the front and rear groups independent, even when their numerical pitches coincide.
+fn grid_row_groups(rows: &[Dim], pitch: f64, double_front: bool, double_rear: bool) -> Result<Vec<(Dim, usize, Dim)>, String> {
+    let front = rows.first().ok_or_else(|| tr("wood.grid_geometry_error").to_owned())?;
+    if !double_front && !double_rear {
+        let rear = rows.get(1).ok_or_else(|| tr("wood.grid_geometry_error").to_owned())?;
+        return Ok(vec![(front.clone(), 2, rear.minus(front))]);
+    }
+    let front_count = if double_front { 2 } else { 1 };
+    let rear_count = if double_rear { 2 } else { 1 };
+    let rear = rows.get(front_count).ok_or_else(|| tr("wood.grid_geometry_error").to_owned())?;
+    Ok(vec![(front.clone(), front_count, Dim::constant(pitch)), (rear.clone(), rear_count, Dim::constant(pitch))])
+}
+
+/// Consecutive regular grid levels not reserved for a mounting plate.
+fn grid_runs(first: &Dim, count: usize, pitch: f64, reserved: &[Dim]) -> Vec<(Dim, usize)> {
+    let mut runs = Vec::new();
+    let mut start = None;
+    for i in 0..=count {
+        let allowed = i < count && reserved.iter().all(|z| (first.v + i as f64 * pitch - z.v).abs() >= 5.1 - 1e-8);
+        if allowed {
+            start.get_or_insert(i);
+        } else if let Some(j) = start.take() {
+            runs.push((first.plus(&Dim::constant(j as f64 * pitch)), i - j));
+        }
+    }
+    runs
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drill_grid_group(batch: &mut Batch, body: &str, base: &Dim, dir: [f64; 3], yy: &Dim, first: &Dim, count: usize, pitch: f64,
+    row_count: usize, row_spacing: &Dim, depth: f64, seed: &str) {
+    batch.push((
+        "solid.cylinder".into(),
+        json!({
+            "base":[base.e, yy.e, first.e], "axis":dir, "diameter":"5 mm",
+            "height":mm(depth + 0.01), "operation":"cut", "targets":[body], "name":seed
+        }),
+    ));
+    if count > 1 || row_count > 1 {
+        let pattern_name = format!("{seed} · {}", tr("wood.grid"));
+        let mut params = if count > 1 {
+            json!({"features":[seed], "dir1":[0, 0, 1], "count1":count, "spacing1":mm(pitch), "name":pattern_name})
+        } else {
+            json!({"features":[seed], "dir1":[0, 1, 0], "count1":row_count, "spacing1":row_spacing.e, "name":pattern_name})
+        };
+        if count > 1 && row_count > 1 {
+            params["dir2"] = json!([0, 1, 0]);
+            params["count2"] = json!(row_count);
+            params["spacing2"] = json!(row_spacing.e);
+        }
+        batch.push(("solid.pattern.rectangular".into(), params));
+    }
+}
+
+#[derive(Clone, Debug)]
+struct HingeBore {
+    x: Dim,
+    z: Dim,
+    diameter: f64,
+    depth: f64,
+    label: String,
+}
+
+impl HingeOptions {
+    /// Hinge axes are halfway between two 32 mm-spaced mounting holes.
+    /// The end hinges use their respective useful cabinet edges, not the door edges.
+    fn centres(&self, clear_height: &Dim) -> Result<Vec<Dim>, String> {
+        let count = self.count.trim().parse::<usize>().ok().filter(|n| (2..=8).contains(n)).ok_or_else(|| tr("wood.invalid").to_owned())?;
+        let bottom = number(&self.bottom, 0.0, clear_height.v)?;
+        let top = number(&self.top, 0.0, clear_height.v)?;
+        if [bottom, top].iter().any(|m| *m < 19.0 || (((*m - 16.0) / 32.0) - ((*m - 16.0) / 32.0).round()).abs() > 1e-8) {
+            return Err(tr("wood.hinge_mount_alignment").into());
+        }
+        let upper = clear_height.minus(&Dim::constant(top));
+        if upper.v <= bottom {
+            return Err(tr("wood.hinge_geometry_error").into());
+        }
+        let mut centres = vec![Dim::constant(bottom)];
+        for i in 1..count - 1 {
+            let ideal = bottom + (upper.v - bottom) * (i as f64) / ((count - 1) as f64);
+            // Intermediate hinges are snapped to the 32 mm grid measured from the useful bottom.
+            let snap = ((ideal - 16.0) / 32.0).round() * 32.0 + 16.0;
+            centres.push(Dim::constant(snap));
+        }
+        centres.push(upper);
+        if centres.windows(2).any(|p| p[1].v - p[0].v < 37.1) {
+            return Err(tr("wood.hinge_geometry_error").into());
+        }
+        Ok(centres)
+    }
+
+    /// All centres are computed in the door's X/Z plane. The cup and its mounting
+    /// plate share an axis; the door extends below the useful bottom by bottom_thickness.
+    fn bores(&self, width: &Dim, height: &Dim, thickness: &Dim, centres: &[Dim], bottom_thickness: &Dim) -> Result<Vec<HingeBore>, String> {
+        let cup_d = number(&self.cup_diameter, 1.0, 200.0)?;
+        let cup_depth = number(&self.cup_depth, 0.1, 200.0)?;
+        let cup_edge = number(&self.cup_edge, 0.0, width.v)?;
+        let screw_d = number(&self.screw_diameter, 0.1, 50.0)?;
+        let screw_depth = number(&self.screw_depth, 0.1, 200.0)?;
+        let (spacing, offset) = self.screw_pattern()?;
+        let door_centres: Vec<Dim> = centres.iter().map(|centre| bottom_thickness.plus(centre)).collect();
+        let lower = door_centres.first().ok_or_else(|| tr("wood.hinge_geometry_error").to_owned())?;
+        let upper = door_centres.last().ok_or_else(|| tr("wood.hinge_geometry_error").to_owned())?;
+        let screw_edge = cup_edge - offset;
+        let cup_r = cup_d * 0.5;
+        let screw_r = screw_d * 0.5;
+        let half_span = cup_r.max(spacing * 0.5 + screw_r);
+        let min_gap = 0.1;
+        if cup_depth > thickness.v - 1.0 || screw_depth > thickness.v - 1.0 {
+            return Err(tr("wood.hinge_depth_error").into());
+        }
+        if cup_edge < cup_r + min_gap || width.v - cup_edge < cup_r + min_gap
+            || screw_edge < screw_r + min_gap || width.v - screw_edge < screw_r + min_gap
+            || lower.v < half_span + min_gap || height.v - upper.v < half_span + min_gap
+            || door_centres.windows(2).any(|p| p[1].v - p[0].v < 2.0 * half_span + min_gap)
+            || offset.hypot(spacing * 0.5) < cup_r + screw_r + min_gap
+            || spacing < screw_d + min_gap
+        {
+            return Err(tr("wood.hinge_geometry_error").into());
+        }
+        let from_edge = |distance: f64| match self.side {
+            0 => Ok(Dim::constant(distance)),
+            1 => Ok(width.minus(&Dim::constant(distance))),
+            _ => Err(tr("wood.invalid").to_owned()),
+        };
+        let cup_x = from_edge(cup_edge)?;
+        let screw_x = from_edge(screw_edge)?;
+        let mut bores = Vec::with_capacity(door_centres.len() * 3);
+        for (i, centre) in door_centres.iter().enumerate() {
+            bores.push(HingeBore {
+                x: cup_x.clone(), z: centre.clone(), diameter: cup_d, depth: cup_depth,
+                label: format!("{} {}", tr("wood.hinge_cup"), i + 1),
+            });
+            for (j, dz) in [-spacing / 2.0, spacing / 2.0].into_iter().enumerate() {
+                bores.push(HingeBore {
+                    x: screw_x.clone(), z: centre.plus(&Dim::constant(dz)), diameter: screw_d, depth: screw_depth,
+                    label: format!("{} {} · {}", tr("wood.hinge_fixing"), i + 1, j + 1),
+                });
+            }
+        }
+        Ok(bores)
+    }
+}
+
 fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
     let mut batch = Vec::new();
     let opt = &f.cabinet;
@@ -710,10 +1095,12 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
     let common = dimension(&mut batch, &prefix, "E", t, name);
     let mut thick = |key: &str, raw: &str| -> Result<Dim, String> {
         if opt.individual && !raw.trim().is_empty() {
-            Ok(dimension(&mut batch, &prefix, key, number(raw, 1., 200.)?, name))
-        } else {
-            Ok(common.clone())
+            let value = number(raw, 1., 200.)?;
+            if (value - t).abs() > 1e-8 {
+                return Ok(dimension(&mut batch, &prefix, key, value, name));
+            }
         }
+        Ok(common.clone())
     };
     let l = thick("EG", &opt.thickness[0])?;
     let r = thick("ED", &opt.thickness[1])?;
@@ -812,25 +1199,75 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
             cabinet_board(&mut batch, &n, [xx, &y, &inner_z.plus(at)], [ww, &clear_d, t])?;
         }
     }
+    let hinge_centres = if f.door && opt.hinges.enabled {
+        opt.hinges.centres(&clear_h)?
+    } else {
+        Vec::new()
+    };
+    let mount_levels: Vec<Dim> = hinge_centres.iter().flat_map(|c| {
+        [-16.0, 16.0].map(|dz| inner_z.plus(c).plus(&Dim::constant(dz)))
+    }).collect();
     if f.door {
-        cabinet_board(&mut batch, &label("wood.facade"), [&x, &y.minus(&door), &base_z], [&w, &door, &h.minus(&ph)])?;
+        let facade = label("wood.facade");
+        let door_height = h.minus(&ph);
+        cabinet_board(&mut batch, &facade, [&x, &y.minus(&door), &base_z], [&w, &door, &door_height])?;
+        if opt.hinges.enabled {
+            for bore in opt.hinges.bores(&w, &door_height, &door, &hinge_centres, &bottom)? {
+                // The rear/inside face of the door is at y; the tool starts just outside
+                // that face and cuts toward the visible front, leaving a blind recess.
+                let xx = x.plus(&bore.x);
+                let yy = y.plus(&Dim::constant(0.01));
+                let zz = base_z.plus(&bore.z);
+                batch.push((
+                    "solid.cylinder".into(),
+                    json!({
+                        "base":[xx.e, yy.e, zz.e], "axis":[0, -1, 0],
+                        "diameter":mm(bore.diameter), "height":mm(bore.depth + 0.01),
+                        "operation":"cut", "targets":[facade], "name":format!("{facade} · {}", bore.label)
+                    }),
+                ));
+            }
+        }
     }
-    if opt.system32 {
-        let drilling = number(&opt.hole_depth, 1., 200.)?;
-        // System 32: 5 mm diameter, 32 mm pitch, 37 mm from front/rear panel edges.
-        // Centre the hole grid within the usable height; leave at least 16 mm at each end.
-        if clear_h.v < 32. || clear_d.v <= 79. {
+    let hinge_panel = if opt.hinges.side == 0 { label("wood.left") } else { label("wood.right") };
+    if !mount_levels.is_empty() {
+        let setback = number(&opt.grid.front, 3.0, clear_d.v - 3.0)?;
+        let drilling = number(&opt.hole_depth, 1.0, 200.0)?;
+        let (base, dir, t) = if opt.hinges.side == 0 {
+            (inner_x.plus(&Dim::constant(0.01)), [-1., 0., 0.], &l)
+        } else {
+            (right_x.minus(&Dim::constant(0.01)), [1., 0., 0.], &r)
+        };
+        let depth = drilling.min(t.v - 1.0);
+        if depth < 1.0 {
             return Err(tr("wood.space").into());
         }
-        let steps = ((clear_h.v - 32.) / 32.).floor() as usize;
+        let yy = y.plus(&Dim::constant(setback));
+        for (i, zz) in mount_levels.iter().enumerate() {
+            batch.push((
+                "solid.cylinder".into(),
+                json!({
+                    "base":[base.e, yy.e, zz.e], "axis":dir, "diameter":"5 mm",
+                    "height":mm(depth + 0.01), "operation":"cut", "targets":[hinge_panel],
+                    "name":format!("{hinge_panel} · {} {}", tr("wood.hinge_plate"), i + 1)
+                }),
+            ));
+        }
+    }
+    if opt.system32 {
+        let drilling = number(&opt.hole_depth, 1.0, 200.0)?;
+        let pitch = opt.grid.pitch()?;
+        let rows = opt.grid.rows(&clear_d)?;
+        let (first_z, count) = opt.grid.levels(&z, &inner_z, &clear_h)?;
+        let groups = grid_row_groups(&rows, pitch, opt.grid.double_front, opt.grid.double_rear)?;
         let faces = 2 + 2 * nd;
-        if (steps + 1) * 2 * faces > 384 {
+        if count * rows.len() * faces + mount_levels.len() > 384 {
             return Err(tr("wood.hole_limit").into());
         }
         for (n, xx, t, left_face, right_face) in panels {
             // Preserve a web in double-sided dividers, and never drill through the external face.
-            let depth = drilling.min(if left_face && right_face { (t.v - 1.) / 2. } else { t.v - 1. });
-            if depth < 1. {
+            let depth = drilling.min(if left_face && right_face { (t.v - 1.0) / 2.0 } else { t.v - 1.0 });
+            if depth < 1.0 {
                 return Err(tr("wood.space").into());
             }
             for (face, enabled) in [(0, left_face), (1, right_face)] {
@@ -839,31 +1276,24 @@ fn cabinet_commands(app: &SolveApp, f: &Form) -> Result<Batch, String> {
                 }
                 let (base, dir) =
                     if face == 0 { (xx.minus(&Dim::constant(0.01)), [1., 0., 0.]) } else { (xx.plus(&t).plus(&Dim::constant(0.01)), [-1., 0., 0.]) };
-                // Align both rows across all bays, even with an inset back. The rear row
-                // uses the usable depth of the shelves rather than the outer cabinet depth.
-                let front_offset = Dim::constant(37.);
-                let row_spacing = clear_d.minus(&Dim::constant(74.));
-                let yy = y.plus(&front_offset);
-                // Keep the grid centred if the cabinet height is subsequently edited.
-                let zz = inner_z.plus(&clear_h.minus(&Dim::constant(32. * steps as f64)).div(2));
-                // One seed and a rectangular feature pattern per face: the engine applies
-                // the copied cutters as a batch, instead of rebuilding after every hole.
-                let seed = format!("{n} · {} · {}", tr("wood.system32"), face + 1);
-                batch.push((
-                    "solid.cylinder".into(),
-                    json!({
-                        "base":[base.e,yy.e,zz.e], "axis":dir, "diameter":"5 mm",
-                        "height":mm(depth+0.01), "operation":"cut", "targets":[n], "name":seed
-                    }),
-                ));
-                batch.push((
-                    "solid.pattern.rectangular".into(),
-                    json!({
-                        "features":[seed], "dir1":[0,0,1], "count1":steps+1, "spacing1":"32 mm",
-                        "dir2":[0,1,0], "count2":2, "spacing2":row_spacing.e,
-                        "name":format!("{seed} · {}", tr("wood.grid"))
-                    }),
-                ));
+                // The front row of the hinged side gives priority to the exact mounting
+                // plate holes. Split it into regular runs so duplicate/overlapping bores
+                // are never generated, even when the useful height is not a multiple of 32.
+                if n == hinge_panel && !mount_levels.is_empty() {
+                    let front = rows.first().ok_or_else(|| tr("wood.grid_geometry_error").to_owned())?;
+                    for (i, row) in rows.iter().enumerate() {
+                        let excluded: &[Dim] = if (row.v - front.v).abs() < 1e-8 { &mount_levels } else { &[] };
+                        for (j, (first, length)) in grid_runs(&first_z, count, pitch, excluded).into_iter().enumerate() {
+                            drill_grid_group(&mut batch, &n, &base, dir, &y.plus(row), &first, length, pitch, 1, &Dim::constant(pitch), depth,
+                                &format!("{n} · {} · {} · {} · {}", tr("wood.drill_grid"), face + 1, i + 1, j + 1));
+                        }
+                    }
+                } else {
+                    for (i, (row, row_count, row_spacing)) in groups.iter().enumerate() {
+                        drill_grid_group(&mut batch, &n, &base, dir, &y.plus(row), &first_z, count, pitch, *row_count, row_spacing, depth,
+                            &format!("{n} · {} · {} · {}", tr("wood.drill_grid"), face + 1, i + 1));
+                    }
+                }
             }
         }
     }
@@ -1195,6 +1625,157 @@ mod tests {
     }
 
     #[test]
+    fn cabinet_prefills_thickness_and_preserves_exceptions() {
+        let mut opt = CabinetOptions::default();
+        opt.sync_thickness("22", false);
+        assert!(opt.thickness.iter().chain(&opt.shelf_thickness).chain(&opt.divider_thickness).all(|s| s == "22"));
+        opt.thickness[4] = "8".into();
+        opt.shelf_thickness[0] = "19".into();
+        opt.sync_thickness("25", false);
+        assert_eq!(opt.thickness[0], "25");
+        assert_eq!(opt.thickness[4], "8");
+        assert_eq!(opt.shelf_thickness[0], "19");
+        assert_eq!(opt.shelf_thickness[1], "25");
+        assert_eq!(opt.divider_thickness[11], "25");
+    }
+
+    #[test]
+    fn cabinet_grid_aligns_rear_and_separates_double_rows() {
+        let mut grid = GridOptions::default();
+        let depth = Dim::constant(382.0);
+        let positions = |grid: &GridOptions| grid.rows(&depth).unwrap().iter().map(|r| r.v).collect::<Vec<_>>();
+        assert_eq!(positions(&grid), vec![37.0, 345.0]);
+        grid.align_rear = true;
+        assert_eq!(positions(&grid), vec![37.0, 357.0]); // 10 × 32, rear setback 25 mm.
+        grid.double_front = true;
+        grid.double_rear = true;
+        let rows = grid.rows(&depth).unwrap();
+        assert_eq!(positions(&grid), vec![37.0, 69.0, 325.0, 357.0]);
+        let groups = grid_row_groups(&rows, 32.0, true, true).unwrap();
+        assert_eq!(groups.iter().map(|(r, n, s)| (r.v, *n, s.v)).collect::<Vec<_>>(), vec![(37.0, 2, 32.0), (325.0, 2, 32.0)]);
+        grid.pitch_mode = 1;
+        assert_eq!(positions(&grid), vec![37.0, 62.0, 312.0, 337.0]); // 12 × 25.
+        grid.align_rear = false;
+        grid.rear = "45".into();
+        assert_eq!(positions(&grid), vec![37.0, 62.0, 312.0, 337.0]);
+        assert!(grid.rows(&Dim::constant(85.0)).is_err());
+    }
+
+    #[test]
+    fn cabinet_grid_starts_from_selected_bottom_reference() {
+        let mut grid = GridOptions::default();
+        let outer = Dim::constant(0.0);
+        let inner = Dim::constant(18.0);
+        let height = Dim::constant(684.0);
+        assert_eq!(grid.start_reference, 1);
+        grid.start_reference = 0;
+        let (first, count) = grid.levels(&outer, &inner, &height).unwrap();
+        assert_eq!((first.v, count), (64.0, 20));
+        grid.start_reference = 1;
+        let (first, count) = grid.levels(&outer, &inner, &height).unwrap();
+        assert_eq!((first.v, count), (82.0, 19));
+        grid.pitch_mode = 1;
+        grid.start = "50".into();
+        let (first, count) = grid.levels(&outer, &inner, &height).unwrap();
+        assert_eq!((first.v, count), (68.0, 25));
+        assert!(grid.levels(&outer, &inner, &Dim::constant(40.0)).is_err());
+    }
+
+    #[test]
+    fn cabinet_hinges_share_useful_edges_and_reserve_overlapping_grid_holes() {
+        let mut hinge = HingeOptions::default();
+        let centres = hinge.centres(&Dim::constant(675.0)).unwrap();
+        assert_eq!(centres.iter().map(|c| c.v).collect::<Vec<_>>(), vec![112.0, 563.0]);
+        let mounts: Vec<Dim> = centres.iter().flat_map(|c| [-16.0, 16.0].map(|dz| c.plus(&Dim::constant(dz)))).collect();
+        assert_eq!(mounts.iter().map(|z| z.v).collect::<Vec<_>>(), vec![96.0, 128.0, 547.0, 579.0]);
+        let runs = grid_runs(&Dim::constant(64.0), 19, 32.0, &mounts);
+        let regular: Vec<f64> = runs.iter().flat_map(|(start, count)| (0..*count).map(|i| start.v + i as f64 * 32.0)).collect();
+        assert!(!regular.contains(&96.0) && !regular.contains(&128.0));
+        assert!(!regular.contains(&544.0) && !regular.contains(&576.0));
+        assert!(regular.contains(&512.0) && regular.contains(&608.0));
+        assert!(regular.iter().all(|z| mounts.iter().all(|m| (*z - m.v).abs() >= 5.1 - 1e-8)));
+        hinge.count = "3".into();
+        let centres = hinge.centres(&Dim::constant(675.0)).unwrap();
+        assert_eq!(centres[1].v, 336.0);
+        hinge.top = "100".into();
+        assert!(hinge.centres(&Dim::constant(675.0)).is_err());
+    }
+
+    #[test]
+    fn cabinet_hinge_patterns_mirror_and_keep_requested_dimensions() {
+        let mut hinge = HingeOptions::default();
+        let width = Dim::constant(600.0);
+        let height = Dim::constant(720.0);
+        let thickness = Dim::constant(18.0);
+        let clear_height = Dim::constant(684.0);
+        let centres = hinge.centres(&clear_height).unwrap();
+        assert_eq!(centres.iter().map(|c| c.v).collect::<Vec<_>>(), vec![112.0, 572.0]);
+        for (pattern, spacing, offset) in [(0, 48.0, 6.0), (1, 45.0, 9.5), (2, 52.0, 5.5)] {
+            hinge.pattern = pattern;
+            hinge.side = 0;
+            let holes = hinge.bores(&width, &height, &thickness, &centres, &thickness).unwrap();
+            assert_eq!(holes.len(), 6);
+            assert_eq!((holes[0].x.v, holes[0].z.v, holes[0].diameter, holes[0].depth), (22.5, 130.0, 35.0, 13.0));
+            assert_eq!((holes[1].x.v, holes[1].z.v, holes[1].diameter, holes[1].depth), (22.5 - offset, 130.0 - spacing / 2.0, 3.2, 13.0));
+            assert_eq!((holes[2].x.v, holes[2].z.v), (22.5 - offset, 130.0 + spacing / 2.0));
+            assert_eq!(holes[3].z.v, 590.0);
+            hinge.side = 1;
+            let mirror = hinge.bores(&width, &height, &thickness, &centres, &thickness).unwrap();
+            for (p, q) in holes.iter().zip(mirror.iter()) {
+                assert!((p.x.v + q.x.v - 600.0).abs() < 1e-8);
+                assert_eq!(p.z.v, q.z.v);
+            }
+        }
+        assert!(hinge.bores(&width, &height, &Dim::constant(12.0), &centres, &thickness).is_err());
+        assert!(hinge.centres(&Dim::constant(190.0)).is_err());
+    }
+
+    #[test]
+    fn cabinet_hinge_holes_cut_door_and_the_selected_side_only() {
+        let (app, mut form) = cabinet_form();
+        form.door = true;
+        let before = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
+        form.cabinet.hinges.enabled = true;
+        let after = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
+        let facade = format!("{} · {}", form.name, tr("wood.facade"));
+        let expected = 2.0 * (17.5_f64.powi(2) + 2.0 * 1.6_f64.powi(2)) * std::f64::consts::PI * 13.0;
+        for body in &before.bodies {
+            let actual = after.body(&body.name).unwrap();
+            let loss = body.measure().unwrap().volume - actual.measure().unwrap().volume;
+            if body.name == facade {
+                assert!((loss - expected).abs() < expected * 0.002, "{loss}");
+                assert_eq!(body.mesh_bounds(), actual.mesh_bounds());
+            } else if body.name == format!("{} · {}", form.name, tr("wood.left")) {
+                let mount_volume = 4.0 * 2.5_f64.powi(2) * std::f64::consts::PI * 12.0;
+                assert!((loss - mount_volume).abs() < mount_volume * 0.002, "{loss}");
+            } else {
+                assert!(loss.abs() < 1e-6);
+            }
+        }
+    }
+
+
+    #[test]
+    fn cabinet_double_rows_cut_each_requested_row() {
+        let (app, mut form) = cabinet_form();
+        form.size[2] = "164".into();
+        form.shelves = "0".into();
+        let before = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
+        form.cabinet.system32 = true;
+        form.cabinet.grid.start_reference = 1;
+        form.cabinet.grid.start = "16".into();
+        form.cabinet.grid.double_front = true;
+        form.cabinet.grid.double_rear = true;
+        let drilled = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
+        let expected = 16.0 * std::f64::consts::PI * 2.5_f64.powi(2) * 12.0;
+        for suffix in [tr("wood.left"), tr("wood.right")] {
+            let name = format!("{} · {suffix}", form.name);
+            let loss = before.body(&name).unwrap().measure().unwrap().volume - drilled.body(&name).unwrap().measure().unwrap().volume;
+            assert!((loss - expected).abs() < expected * 0.002, "{name}: {loss}");
+        }
+    }
+
+    #[test]
     fn cabinet_system32_keeps_blind_holes_on_the_correct_faces() {
         let (app, mut form) = cabinet_form();
         form.size[2] = "164".into();
@@ -1202,6 +1783,8 @@ mod tests {
         form.cabinet.dividers = "1".into();
         let before = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
         form.cabinet.system32 = true;
+        form.cabinet.grid.start_reference = 1;
+        form.cabinet.grid.start = "16".into();
         let drilled = app.session.preview(&cabinet_commands(&app, &form).unwrap()).unwrap().after;
         let area = std::f64::consts::PI * 2.5_f64.powi(2);
         for (suffix, n, depth) in
